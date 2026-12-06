@@ -35,6 +35,8 @@ scripts/swarm.sh 4                          # 4 agents, detached; 7-day deadline
 python3 -m pytest                           # tests
 ```
 
+The workflow follows lessons from other AI-assisted proofs (`research/ai_assisted_proofs/`): staged ladders of roots, blueprint milestones, checks against restated and content-free cards, blind read-back before a root goes live, per-card failure memory, and prover, reviewer, skeptic and planner roles.
+
 Agents stuck on a card can ask for one session on a stronger model (Fable). This needs repeated failures and a reason, and is granted only while the run's token budget has room; see `CLAUDE.md`.
 
 `problems/` holds each root's statement, plain-language text and optional reference material. `agents/SOLVER.md` is the agents' playbook. `CLAUDE.md` documents the architecture.

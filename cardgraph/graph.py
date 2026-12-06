@@ -67,16 +67,44 @@ class Graph:
         return None
 
     def insert_card(self, *, name, preamble, statement, nl, source, agent,
-                    is_root=False, priority=0, refs="") -> int:
+                    is_root=False, priority=0, refs="", after_root=None, milestone_of=None,
+                    approved=True, witness="") -> int:
+        """`after_root`: ladder stage, opens once that root is Proved (R1).
+        `milestone_of`: blueprint milestone of that card (R2). `approved`: a root
+        reaches the frontier only once approved (R4); see `cg approve`."""
+        after_id = self.card(after_root)["id"] if after_root else None
+        ms_id = self.card(milestone_of)["id"] if milestone_of else None
         with self.tx():
             if err := self.name_taken(name):
                 raise GraphError(err)
+            now = time.time()
             cur = self.conn.execute(
                 "INSERT INTO cards(name, slug, preamble, statement, nl, source, is_root,"
-                " priority, created_by, created_at, refs) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                " priority, created_by, created_at, refs, after_root, milestone_of, approved_at, witness)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (name, text.slug(name), preamble, statement, nl, source,
-                 int(is_root), priority, agent, time.time(), refs))
+                 int(is_root or bool(after_id)), priority, agent, now, refs, after_id, ms_id,
+                 now if approved else None, witness))
             return cur.lastrowid
+
+    def approve(self, name: str):
+        self.conn.execute("UPDATE cards SET approved_at=? WHERE id=?", (time.time(), self.card(name)["id"]))
+
+    def milestones(self, card_id: int) -> list[sqlite3.Row]:
+        return self.q("SELECT * FROM cards WHERE milestone_of=? AND deprecated_at IS NULL ORDER BY id", card_id)
+
+    def successors(self, root_id: int) -> list[sqlite3.Row]:
+        return self.q("SELECT * FROM cards WHERE after_root=? AND deprecated_at IS NULL ORDER BY id", root_id)
+
+    def root_state(self, card) -> str:
+        """'live', 'awaiting approval' or 'locked (after X)' for a root card."""
+        if card["approved_at"] is None:
+            return "awaiting approval"
+        if card["after_root"]:
+            prev = self.card_by_id(card["after_root"])
+            if prev["status"] != "Proved":
+                return f"locked until {prev['name']} is proved"
+        return "live"
 
     def insert_definition(self, *, name, code, nl, agent) -> int:
         with self.tx():
@@ -228,9 +256,12 @@ class Graph:
         return out
 
     # -------------------------------------------------------------- frontier
-    def roots(self) -> list[sqlite3.Row]:
-        return self.q("SELECT * FROM cards WHERE is_root=1 AND deprecated_at IS NULL"
+    def roots(self, include_inactive=False) -> list[sqlite3.Row]:
+        """Root cards agents may work toward: approved, and not a ladder stage whose
+        predecessor is still unproved. include_inactive=True lists all of them."""
+        rows = self.q("SELECT * FROM cards WHERE is_root=1 AND deprecated_at IS NULL"
                       " ORDER BY priority DESC, id")
+        return rows if include_inactive else [r for r in rows if self.root_state(r) == "live"]
 
     def frontier(self, root: str | None = None, include_flagged=False,
                  include_claimed=False) -> list[dict]:
@@ -248,6 +279,9 @@ class Graph:
             card = self.card_by_id(cid)
             if card["status"] != "Open" or card["deprecated_at"]:
                 continue
+            # Milestones are workable from the start, in parallel, before any sketch exists (R2).
+            for m in self.milestones(cid):
+                queue.append((m["id"], depth + 1))
             live = [s for s in self.sketches(cid) if not s["dead"]]
             if live:
                 for s in live:
@@ -272,26 +306,90 @@ class Graph:
         out.sort(key=lambda d: (-d["card"]["priority"], d["reviews_ok"] == 0, d["depth"]))
         return out
 
+    def needed_ids(self) -> set[int]:
+        """Open cards some live root still needs: reachable from a live Open root through
+        Open cards, along live sketches and milestones (R8). Work on anything else is wasted."""
+        seen: set[int] = set()
+        queue = deque(r["id"] for r in self.roots() if r["status"] == "Open")
+        while queue:
+            cid = queue.popleft()
+            if cid in seen:
+                continue
+            card = self.card_by_id(cid)
+            if card["status"] != "Open" or card["deprecated_at"]:
+                continue
+            seen.add(cid)
+            queue.extend(m["id"] for m in self.milestones(cid))
+            for sk in self.sketches(cid):
+                if not sk["dead"]:
+                    queue.extend(k["id"] for k in sk["children"])
+        return seen
+
     # ------------------------------------------------------- claims/reviews
     def claim(self, name: str, agent: str, ttl: float, force=False):
         card = self.card(name)
         now = time.time()
+        if not force and card["id"] not in self.needed_ids():
+            raise GraphError(f"{card['name']} is not needed by any open root (it is {card['status']}, or every "
+                             "path to a root runs through a card that is already proved); pick another card")
         with self.tx():
             cur = self.q1("SELECT * FROM claims WHERE card_id=? AND expires_at>?", card["id"], now)
             if cur and cur["agent"] != agent and not force:
                 left = int(cur["expires_at"] - now)
                 raise GraphError(f"{name} is claimed by {cur['agent']} for another {left}s")
-            self.conn.execute("INSERT OR REPLACE INTO claims VALUES (?,?,?)",
-                              (card["id"], agent, now + ttl))
+            # re-claiming your own card extends it without resetting when work started
+            since = cur["claimed_at"] if cur and cur["agent"] == agent and cur["claimed_at"] else now
+            self.conn.execute("INSERT OR REPLACE INTO claims(card_id, agent, expires_at, claimed_at)"
+                              " VALUES (?,?,?,?)", (card["id"], agent, now + ttl, since))
 
-    def release(self, name: str, agent: str):
-        self.conn.execute("DELETE FROM claims WHERE card_id=? AND agent=?",
-                          (self.card(name)["id"], agent))
+    def _record_stalls(self, rows) -> int:
+        """A claim given up while the card is still Open, with no accepted proof since it
+        was taken, is a stall: evidence the card is hard (R5). Returns how many."""
+        n, now = 0, time.time()
+        for r in rows:
+            card = self.card_by_id(r["card_id"])
+            if card["status"] != "Open" or card["deprecated_at"]:
+                continue
+            since = r["claimed_at"] or 0
+            progressed = self.q1("SELECT 1 FROM submissions WHERE card_id=? AND created_at>=? AND status IN"
+                                 " ('ACCEPTED','SKETCH_ACCEPTED')", r["card_id"], since)
+            if not progressed:
+                self.conn.execute("INSERT INTO stalls(card_id, agent, claimed_at, released_at) VALUES (?,?,?,?)",
+                                  (r["card_id"], r["agent"], r["claimed_at"], now))
+                n += 1
+        return n
+
+    def release(self, name: str, agent: str) -> int:
+        cid = self.card(name)["id"]
+        rows = self.q("SELECT * FROM claims WHERE card_id=? AND agent=?", cid, agent)
+        stalls = self._record_stalls(rows)
+        self.conn.execute("DELETE FROM claims WHERE card_id=? AND agent=?", (cid, agent))
+        return stalls
 
     def release_all(self, agent: str) -> int:
         """Drop every claim an agent holds (the launcher calls this after each
-        session, so a session killed by a usage limit never strands a lease)."""
+        session, so a session killed by a usage limit never strands a lease).
+        Claims given up without progress are recorded as stalls."""
+        rows = self.q("SELECT * FROM claims WHERE agent=?", agent)
+        self._record_stalls(rows)
         return self.conn.execute("DELETE FROM claims WHERE agent=?", (agent,)).rowcount
+
+    def record_check(self, card_id: int, agent: str, ok: bool):
+        self.conn.execute("INSERT INTO checks(card_id, agent, ok, created_at) VALUES (?,?,?,?)",
+                          (card_id, agent, int(ok), time.time()))
+
+    def difficulty(self, card_id: int) -> dict:
+        """Evidence that a card is hard: failed verifications, stalled claims, failed checks."""
+        one = lambda sql: self.q1(sql, card_id)["n"]
+        return {
+            "failed_verifications": one("SELECT COUNT(*) AS n FROM submissions WHERE card_id=? AND status IN"
+                                        " ('CE','WA','SORRY','FAILED')"),
+            "stalls": one("SELECT COUNT(*) AS n FROM stalls WHERE card_id=?"),
+            "failed_checks": one("SELECT COUNT(*) AS n FROM checks WHERE card_id=? AND ok=0"),
+        }
+
+    def set_guide(self, name: str, guide: str):
+        self.conn.execute("UPDATE cards SET guide=? WHERE id=?", (guide, self.card(name)["id"]))
 
     def abandon_stale_pending(self, older_than_s: float) -> list[int]:
         """Mark PENDING submissions whose verifier process died as ERROR."""

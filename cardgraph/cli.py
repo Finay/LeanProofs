@@ -87,17 +87,82 @@ def _refs_dir(cfg, value: str | None) -> str:
 def cmd_add_card(args):
     cfg, g, mirror = _ctx(args)
     refs = _refs_dir(cfg, args.refs)
+    is_root = args.root or bool(args.after)
     try:
         cid = verify.publish_card(
             g, mirror, name=args.name,
             preamble=_read(args.preamble, args.preamble_file, "--preamble", required=False),
             statement=_read(args.statement, args.statement_file, "--statement"),
             nl=_read(args.nl, args.nl_file, "--nl"), source=args.source or "",
-            agent=_agent(args), is_root=args.root, priority=args.priority, refs=refs)
+            agent=_agent(args), is_root=is_root, priority=args.priority, refs=refs,
+            after_root=args.after, milestone_of=args.milestone_of,
+            approved=(not is_root) or args.approve,
+            witness=Path(args.witness_file).read_text() if args.witness_file else "",
+            trivial_ok=args.allow_trivial)
     except verify.PublishError as e:
         print(f"REJECTED: {e}")
         return 1
     print(f"published card {args.name} (id {cid}); import it as Theorems.Thm_{args.name.replace('.', '_')}")
+    for w in getattr(verify, "LAST_PUBLISH_WARNINGS", []):
+        print(f"warning: {w}")
+    if is_root and not args.approve:
+        print(f"root awaiting approval: run `./cg readback {args.name}`, compare its reading of the Lean "
+              f"statement with what you meant, then `./cg approve {args.name}` to put it on the frontier")
+    if args.after:
+        print(f"ladder stage: opens once {args.after} is proved; its history will be written into this card's refs")
+    return 0
+
+
+def cmd_readback(args):
+    """Blind read-back of a card's Lean statement, to compare with what you meant (R4)."""
+    from . import readback
+    cfg, g, mirror = _ctx(args)
+    c = g.card(args.card)
+    rb = readback.readback(g, c["name"], args.model)
+    print(f"--- what you wrote (nl) ---\n{c['nl'].strip()}\n")
+    print(f"--- what a reader with only the Lean sees ---\n{rb}\n")
+    if c["is_root"] and c["approved_at"] is None:
+        print(f"If these agree, run `./cg approve {c['name']}`; if not, deprecate it and publish a fixed card.")
+    return 0
+
+
+def cmd_metrics(args):
+    """Per-root metrics: time to proved, tree shape, failures, stalls, escalations, tokens, waste."""
+    from . import metrics, usage
+    cfg, g, mirror = _ctx(args)
+    names = [args.card] if args.card else [r["name"] for r in g.roots(include_inactive=True)]
+    dur = lambda s: "-" if s is None else (f"{s / 60:.0f} min" if s < 5400 else f"{s / 3600:.1f} h")
+    print(f"{'root':<30} {'status':<7} {'to proved':>9} {'cards':>5} {'depth':>5} {'sketch':>6} "
+          f"{'fail v/c':>8} {'stalls':>6} {'esc':>3} {'tokens':>7} {'tok/acc':>7}  wasted")
+    for n in names:
+        m = metrics.root_metrics(g, n)
+        wasted = "-" if m["wasted_proofs"] is None else (", ".join(m["wasted_proofs"]) or "none")
+        print(f"{m['root'][:30]:<30} {m['status'][:7]:<7} {dur(m['time_to_proved_s']):>9} {m['cards']:>5} "
+              f"{m['depth']:>5} {m['sketches']:>6} {str(m['failed_verifications']) + '/' + str(m['failed_checks']):>8} "
+              f"{m['stalls']:>6} {m['escalations']:>3} {usage.fmt(m['tokens']):>7} "
+              f"{usage.fmt(m['tokens_per_accepted']) if m['tokens_per_accepted'] else '-':>7}  {wasted}")
+    return 0
+
+
+def cmd_approve(args):
+    cfg, g, mirror = _ctx(args)
+    c = g.card(args.card)
+    if not c["is_root"]:
+        raise GraphError(f"{c['name']} is not a root")
+    g.approve(c["name"])
+    print(f"{c['name']} approved: {g.root_state(g.card(c['name']))}")
+    return 0
+
+
+def cmd_history(args):
+    from . import ladder
+    cfg, g, mirror = _ctx(args)
+    md = ladder.history_markdown(g, args.card)
+    if args.out:
+        Path(args.out).write_text(md)
+        print(f"wrote {args.out}")
+    else:
+        print(md)
     return 0
 
 
@@ -120,13 +185,29 @@ def cmd_verify(args):
         g, mirror, card_name=args.card, source=Path(args.file).read_text(), agent=_agent(args),
         kind="disprove" if args.disprove else "prove",
         explanation=_read(args.explain, args.explain_file, "--explain", required=False),
-        author=args.author, allow_proved=args.allow_proved)
+        author=args.author, allow_proved=args.allow_proved, skip_milestones=args.skip_milestones)
     print(f"submission {v.submission_id}: {v.status}" if v.submission_id else f"not submitted: {v.status}")
     if v.message:
         print(v.message)
     if v.newly_proved:
         print("newly PROVED: " + ", ".join(v.newly_proved))
+        from . import ladder
+        for name in v.newly_proved:           # a proved ladder stage opens the next one (R1)
+            for f in ladder.write_history(g, cfg, name):
+                print(f"ladder: wrote {f.relative_to(cfg.root)}; the next stage is open")
     return 0 if v.status in ("ACCEPTED", "SKETCH_ACCEPTED") else 2
+
+
+def _draft_card(g, file: str, explicit: str | None):
+    """The card a draft is for: --card, or the file name (drafts are named <slug>.lean)."""
+    if explicit:
+        return g.card(explicit)
+    stem = Path(file).stem
+    for cand in (stem, *(stem[len(p):] for p in ("Sol_", "S_", "Sub_", "draft_") if stem.startswith(p))):
+        c = g.card_by_slug(cand.replace(".", "_"))
+        if c:
+            return c
+    return None
 
 
 def cmd_check(args):
@@ -134,6 +215,9 @@ def cmd_check(args):
     ok, out = verify.check_draft(mirror, str(Path(args.file).resolve()))
     print(out.strip() or "(no output)")
     print("OK" if ok else "NOT OK")
+    card = _draft_card(g, args.file, args.card)
+    if card:  # per-card failure memory (R5); a failing check is evidence the card is hard
+        g.record_check(card["id"], _agent(args), ok)
     return 0 if ok else 1
 
 
@@ -151,6 +235,18 @@ def cmd_show(args):
     refs = g.refs_for(c["name"])
     if refs:
         print("references: " + "; ".join(f"{d}/ (for {n})" for n, d in refs) + "   (./cg refs CARD lists them)")
+    if c["status"] == "Open" and not c["deprecated_at"] and c["id"] not in g.needed_ids():
+        print("NOT NEEDED: no open root depends on this card any more; don't work on it")
+    if c["is_root"]:
+        print(f"root: {g.root_state(c)}")
+    if c["guide"]:
+        print(f"\n--- guide (read this first) ---\n{c['guide'].strip()}")
+    d = g.difficulty(c["id"])
+    if any(d.values()):
+        from . import escalation
+        why = escalation.eligible(g, cfg, c["id"]) if c["status"] == "Open" else None
+        print(f"difficulty: {d['failed_verifications']} failed verifications, {d['stalls']} stalled sessions,"
+              f" {d['failed_checks']} failed checks" + (f"; eligible for escalation ({why})" if why else ""))
     print(f"\n--- natural language ---\n{c['nl'].strip()}")
     print(f"\n--- Lean (preamble + statement) ---\n{c['preamble'].rstrip()}\n\n{c['statement'].strip()}")
     print(f"\n--- reviews: {ok} ok, {flag} flag ---")
@@ -232,6 +328,8 @@ def cmd_tree(args):
 def cmd_frontier(args):
     cfg, g, mirror = _ctx(args)
     items = g.frontier(args.root, include_flagged=args.flagged, include_claimed=args.claimed)
+    if args.unreviewed:
+        items = [i for i in items if i["reviews_ok"] == 0]
     if not items:
         print("frontier is empty" + ("" if g.roots() or args.root else " (no root cards; add one with --root)"))
     for it in items[:args.limit]:
@@ -267,14 +365,32 @@ def cmd_claim(args):
 
 def cmd_release(args):
     cfg, g, mirror = _ctx(args)
-    g.release(args.card, _agent(args))
-    print(f"released {args.card}")
+    stalls = g.release(args.card, _agent(args))
+    if args.tried or args.failed or args.next:
+        g.post(_agent(args), f"released. tried: {args.tried or '-'} | failed at: {args.failed or '-'}"
+                             f" | next idea: {args.next or '-'}", args.card)
+    print(f"released {args.card}" + (" (recorded as a stall: no accepted proof while you held it)" if stalls else ""))
+    return 0
+
+
+def cmd_guide(args):
+    """Set or show a card's guide: the distilled dead ends and advice for the next attempt."""
+    cfg, g, mirror = _ctx(args)
+    if args.file or args.text:
+        g.set_guide(args.card, _read(args.text, args.file, "--text"))
+        g.post(_agent(args), "updated the guide for this card (./cg guide CARD)", args.card)
+        print(f"guide for {args.card} updated")
+    else:
+        print(g.card(args.card)["guide"] or f"{args.card} has no guide yet")
     return 0
 
 
 def cmd_refs(args):
     """List the curated reference files that apply to a card (its own and its ancestors')."""
     cfg, g, mirror = _ctx(args)
+    guide = g.card(args.card)["guide"]
+    if guide:
+        print(f"guide for {args.card} (read first; ./cg guide {args.card}):\n{guide.strip()}\n")
     found = g.refs_for(args.card)
     if not found:
         print(f"no reference material is attached to {args.card} or any card above it")
@@ -526,6 +642,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--root", action="store_true", help="mark as a root goal (humans)")
     sp.add_argument("--priority", type=int, default=0)
     sp.add_argument("--refs", help="directory of curated reference material (e.g. problems/X/refs)")
+    sp.add_argument("--after", metavar="ROOT", help="ladder stage: a root that opens once ROOT is proved")
+    sp.add_argument("--milestone-of", metavar="CARD", help="blueprint milestone of CARD (usually the root)")
+    sp.add_argument("--approve", action="store_true", help="put a root on the frontier now (skip `cg approve`)")
+    sp.add_argument("--witness-file", help="Lean showing the hypotheses are satisfiable (compiled and stored)")
+    sp.add_argument("--allow-trivial", action="store_true",
+                    help="publish even if standard tactics close the statement (it is then content-free)")
 
     sp = add("add-def", cmd_add_def, "publish a definition module (immutable once published)")
     sp.add_argument("--name", required=True); sp.add_argument("--file", required=True)
@@ -536,11 +658,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--disprove", action="store_true", help="file proves ¬(∀ ..., statement)")
     sp.add_argument("--explain"); sp.add_argument("--explain-file")
     sp.add_argument("--author", help="agent who wrote this proof, if not you (gives them the credit)")
+    sp.add_argument("--skip-milestones", action="store_true",
+                    help="humans: allow a proof that ignores the card's blueprint milestones")
     sp.add_argument("--allow-proved", action="store_true",
                     help="submit even though the card is already Proved (e.g. a shorter proof)")
 
-    sp = add("check", cmd_check, "compile a draft file against the mirror (records nothing)")
+    sp = add("check", cmd_check, "compile a draft against the mirror (only the pass/fail is logged, per card)")
     sp.add_argument("file")
+    sp.add_argument("--card", help="card the draft is for (default: inferred from the file name <slug>.lean)")
 
     sp = add("show", cmd_show, "everything about one card")
     sp.add_argument("card"); sp.add_argument("--attempts", type=int, default=8)
@@ -557,6 +682,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--root"); sp.add_argument("--limit", type=int, default=25)
     sp.add_argument("--flagged", action="store_true", help="include flagged cards")
     sp.add_argument("--claimed", action="store_true", help="include cards claimed by others")
+    sp.add_argument("--unreviewed", action="store_true", help="only cards nobody has reviewed ok yet")
 
     sp = add("search", cmd_search, "search cards and definitions")
     sp.add_argument("query", nargs="+"); sp.add_argument("--limit", type=int, default=30)
@@ -566,7 +692,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("card"); sp.add_argument("--ttl", type=int, default=3600)
     sp.add_argument("--force", action="store_true")
 
-    sp = add("release", cmd_release, "drop your lease on a card"); sp.add_argument("card")
+    sp = add("release", cmd_release, "drop your lease on a card, ideally saying what you learned")
+    sp.add_argument("card")
+    sp.add_argument("--tried", help="approach you took"); sp.add_argument("--failed", help="where/why it failed")
+    sp.add_argument("--next", help="the next idea worth trying")
+
+    sp = add("guide", cmd_guide, "show, or set with --file/--text, a card's guide (dead ends and what to try)")
+    sp.add_argument("card"); sp.add_argument("--file"); sp.add_argument("--text")
 
     sp = add("refs", cmd_refs, "list the reference files (papers, blueprint) that apply to a card")
     sp.add_argument("card")
@@ -582,6 +714,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("tokens", cmd_tokens, "token usage per agent and per problem; --check CAP for the run cap")
     sp.add_argument("--run", help="restrict to one swarm run (default: all runs)")
     sp.add_argument("--check", metavar="CAP", help="exit 3 if --run has used at least CAP tokens (e.g. 200M)")
+
+    sp = add("readback", cmd_readback, "blind read-back of a card's Lean statement by a tool-less model session")
+    sp.add_argument("card"); sp.add_argument("--model")
+
+    sp = add("metrics", cmd_metrics, "per-root metrics: time to proved, tree shape, failures, tokens, waste")
+    sp.add_argument("card", nargs="?")
+
+    sp = add("approve", cmd_approve, "approve a root after reviewing it (puts it on the frontier)")
+    sp.add_argument("card")
+
+    sp = add("history", cmd_history, "a proved root's history (tree, explanations, Lean) as Markdown")
+    sp.add_argument("card"); sp.add_argument("--out")
 
     sp = add("escalate", cmd_escalate,
              "ask for one session on a stronger model for a card you are stuck on (rules in SOLVER.md)")

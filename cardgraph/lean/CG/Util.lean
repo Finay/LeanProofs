@@ -64,3 +64,18 @@ elab "#cg_assert_axioms " n:ident : command => do
     logInfo m!"CG_AXIOMS_OK {axs.toList}"
   else
     throwError m!"CG_BAD_AXIOMS {bad}"
+
+/- `#cg_not_restatement child parent` fails with CG_RESTATEMENT if the child card's
+statement is definitionally the parent's: a "decomposition" that just renames the goal
+(the offloading failure seen in LEAP and AlphaProof Nexus). -/
+open Lean Elab Command Meta in
+elab "#cg_not_restatement " child:ident parent:ident : command => liftTermElabM do
+  let env ← getEnv
+  let some ic := env.find? child.getId | throwError m!"unknown constant {child.getId}"
+  let some ip := env.find? parent.getId | throwError m!"unknown constant {parent.getId}"
+  let lc ← ic.levelParams.mapM fun _ => mkFreshLevelMVar
+  let tc := ic.type.instantiateLevelParams ic.levelParams lc
+  if ← isDefEq tc ip.type then
+    throwError m!"CG_RESTATEMENT: `{child.getId}` states exactly `{parent.getId}`"
+  else
+    logInfo m!"CG_NOT_RESTATEMENT {child.getId}"

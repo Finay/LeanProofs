@@ -5,7 +5,9 @@ Escalation is meant to be rare, so the rules are enforced here, not left to the 
 
 request (an agent, `cg escalate CARD --reason ...`):
   * the card is Open and not deprecated;
-  * it has at least `escalation_min_failures` failed verifications (CE/WA/SORRY/FAILED);
+  * it shows real difficulty: `escalation_min_failures` failed verifications, or
+    `escalation_min_stalls` sessions that claimed and released it without progress, or
+    `escalation_min_check_failures` failed `cg check` compiles of drafts for it;
   * no pending or running escalation for it, and fewer than `escalation_max_per_card`
     escalations so far;
   * a written reason saying what was tried and why it is stuck.
@@ -44,6 +46,20 @@ def failures(g: Graph, card_id: int) -> int:
                 f" ({','.join('?' * len(FAILED_STATUSES))})", card_id, *FAILED_STATUSES)["n"]
 
 
+def eligible(g: Graph, cfg: Config, card_id: int) -> str | None:
+    """Which difficulty signal (if any) makes this card eligible for escalation.
+    Agents compile drafts with `cg check` and rarely submit failing proofs, so failed
+    verifications alone almost never accumulate; stalls and failed checks do (R5)."""
+    d = g.difficulty(card_id)
+    if d["failed_verifications"] >= cfg.escalation_min_failures:
+        return f"{d['failed_verifications']} failed verifications"
+    if d["stalls"] >= cfg.escalation_min_stalls:
+        return f"{d['stalls']} sessions gave it up without progress"
+    if d["failed_checks"] >= cfg.escalation_min_check_failures:
+        return f"{d['failed_checks']} failed compile checks"
+    return None
+
+
 def request(g: Graph, cfg: Config, *, card_name: str, agent: str, reason: str,
             force: bool = False) -> int:
     card = g.card(card_name)
@@ -59,12 +75,15 @@ def request(g: Graph, cfg: Config, *, card_name: str, agent: str, reason: str,
         if live:
             raise GraphError(f"{card['name']} already has escalation #{live['id']} waiting or running")
         if not force:
-            n_fail = failures(g, card["id"])
-            if n_fail < cfg.escalation_min_failures:
+            why = eligible(g, cfg, card["id"])
+            if not why:
+                d = g.difficulty(card["id"])
                 raise GraphError(
-                    f"not escalated: {card['name']} has {n_fail} failed verification(s); escalation needs "
-                    f"{cfg.escalation_min_failures}. Keep working with the default model, or split the card "
-                    "with a sketch, which is usually the better move.")
+                    f"not escalated: {card['name']} shows {d['failed_verifications']} failed verification(s), "
+                    f"{d['stalls']} stalled session(s) and {d['failed_checks']} failed check(s); escalation needs "
+                    f"{cfg.escalation_min_failures} failed verifications, {cfg.escalation_min_stalls} stalled "
+                    f"sessions or {cfg.escalation_min_check_failures} failed checks. Keep working with the "
+                    "default model, or split the card with a sketch, which is usually the better move.")
             done = g.q1("SELECT COUNT(*) AS n FROM escalations WHERE card_id=? AND status='used'",
                         card["id"])["n"]
             if done >= cfg.escalation_max_per_card:
@@ -123,7 +142,8 @@ def take(g: Graph, cfg: Config, *, agent: str, run: str, token_cap: int) -> dict
             return None
         g.conn.execute("UPDATE escalations SET status='running', run=?, taken_by=?, taken_at=? WHERE id=?",
                        (run, agent, time.time(), e["id"]))
-        g.conn.execute("INSERT OR REPLACE INTO claims VALUES (?,?,?)", (e["card_id"], agent, time.time() + 6 * 3600))
+        g.conn.execute("INSERT OR REPLACE INTO claims(card_id, agent, expires_at, claimed_at) VALUES (?,?,?,?)",
+                       (e["card_id"], agent, time.time() + 6 * 3600, time.time()))
     return {"id": e["id"], "card": e["card"], "reason": e["reason"], "model": e["model"],
             "requested_by": e["requested_by"]}
 
@@ -161,8 +181,22 @@ def reserved_card_ids(g: Graph) -> set[int]:
 
 
 def prompt_for(e: dict) -> str:
+    """Prompt prefix for an escalated session. The stronger model is spent on judgment
+    (planning, refereeing, distilling failures) as much as on proving (R5, R6)."""
+    c = e["card"]
     return (f"ESCALATED SESSION. You are running on {e['model']} because the default model is stuck on "
-            f"card {e['card']}. {e['requested_by']} asked for this: \"{e['reason']}\". The card is already "
-            f"claimed for you. Work only on {e['card']}: read `./cg show {e['card']}`, its failed attempts "
-            "(`./cg source ID --message`) and its feed, then prove it, split it with a sketch into cards "
-            "the default model can finish, or disprove it if it is false. Post what you did before you stop. ")
+            f"card {c}. {e['requested_by']} asked for this: \"{e['reason']}\". The card is already claimed "
+            f"for you. Work only on {c}.\n"
+            f"1. First read everything: `./cg show {c}`, `./cg refs {c}`, every failed attempt "
+            f"(`./cg source ID --message`), the feed (`./cg feed --card {c}`) and any drafts in other agents' "
+            f"scratch folders that mention it. Then write a short guide with `./cg guide {c} --file G.md`: the "
+            "dead ends so far, why they fail, and what to try. Do this even if you go on to solve it; it is what "
+            "the default-model agents will read next.\n"
+            "2. Then make the move that helps most:\n"
+            "   - prove it, if you can;\n"
+            "   - or split it: publish genuinely easier lemma cards and submit a sketch, so the default model "
+            "can finish the pieces;\n"
+            "   - or referee it: if the statement is false, disprove it; if it is unfaithful to its source or "
+            "needs a missing hypothesis, flag it (`./cg review ... flag`) and publish a corrected card;\n"
+            "   - or, if a sibling sketch is the real problem, flag that and say why.\n"
+            "Post what you did before you stop.\n")

@@ -41,7 +41,9 @@ class Config:
     state_dir: str = ".cg"
     # Model escalation (see cardgraph/escalation.py)
     escalation_model: str = "claude-fable-5-2"
-    escalation_min_failures: int = 3        # failed verifications on the card before a request is allowed
+    escalation_min_failures: int = 3        # failed verifications on the card, or ...
+    escalation_min_stalls: int = 2          # ... sessions that claimed and released it without progress, or ...
+    escalation_min_check_failures: int = 10  # ... failed `cg check` compiles of drafts for it
     escalation_min_budget_frac: float = 0.25  # grant only while this fraction of the run's token cap remains
     escalation_max_per_run: int = 10
     escalation_max_per_card: int = 1

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -30,10 +31,10 @@ def fail(g, mirror, name, n):
 def test_request_rules(env):
     cfg, g, mirror = env
     card(g, mirror, "R", root=True)
-    with pytest.raises(GraphError, match="has 0 failed"):
+    with pytest.raises(GraphError, match="shows 0 failed verification"):
         escalation.request(g, cfg, card_name="R", agent="a1", reason=REASON)
     fail(g, mirror, "R", 2)
-    with pytest.raises(GraphError, match="has 2 failed"):
+    with pytest.raises(GraphError, match="shows 2 failed verification"):
         escalation.request(g, cfg, card_name="R", agent="a1", reason=REASON)
     fail(g, mirror, "R", 1)
     with pytest.raises(GraphError, match="real --reason"):
@@ -136,7 +137,8 @@ def _run(tmp, fake, mode, seconds):
                CG_DEADLINE_SECONDS=str(seconds))
     subprocess.run([str(REPO / "scripts" / "swarm.sh"), "1", "--token-cap", "10M"], env=env, check=True,
                    timeout=seconds + 60, capture_output=True)
-    return (tmp / "calls.txt").read_text().splitlines()
+    # one record per call; the escalated prompt itself spans several lines
+    return [c for c in re.split(r"^call ", (tmp / "calls.txt").read_text(), flags=re.M) if c.strip()]
 
 
 def test_swarm_runs_escalated_session(esc_project):
@@ -157,3 +159,53 @@ def test_swarm_falls_back_when_fable_limited(esc_project):
     assert g.q1("SELECT status FROM escalations")["status"] == "pending"
     assert escalation.blocked_until(g) > time.time()
     assert "pausing" not in (tmp / ".cg" / "logs" / "agent-1.log").read_text()
+
+
+
+def test_stalls_and_failed_checks_make_escalation_reachable(env):
+    """Agents rarely submit failing proofs (they iterate with `cg check`), so the other
+    two difficulty signals must be able to trigger escalation on their own (R5)."""
+    cfg, g, mirror = env
+    card(g, mirror, "S", root=True); card(g, mirror, "C", root=True); card(g, mirror, "P", root=True)
+    # stalls: two sessions claim S and give it up without progress
+    for agent in ("a1", "a2"):
+        g.claim("S", agent, 600)
+        assert g.release("S", agent) == 1
+    assert g.difficulty(g.card("S")["id"])["stalls"] == 2
+    assert escalation.eligible(g, cfg, g.card("S")["id"]) == "2 sessions gave it up without progress"
+    assert escalation.request(g, cfg, card_name="S", agent="a1", reason=REASON)
+    # release_all after a session counts too, but an accepted proof in between does not
+    g.claim("P", "a3", 600)
+    submit(g, mirror, "P", agent="a3")                     # accepted: claim cleared, no stall
+    assert g.release_all("a3") == 0 and g.difficulty(g.card("P")["id"])["stalls"] == 0
+    # failed checks
+    cid = g.card("C")["id"]
+    for _ in range(cfg.escalation_min_check_failures - 1):
+        g.record_check(cid, "a1", False)
+    g.record_check(cid, "a1", True)
+    assert escalation.eligible(g, cfg, cid) is None
+    g.record_check(cid, "a1", False)
+    assert escalation.eligible(g, cfg, cid) == f"{cfg.escalation_min_check_failures} failed compile checks"
+
+
+def test_escalated_prompt_offers_planning_and_refereeing():
+    p = escalation.prompt_for({"card": "X", "model": "claude-fable-5-2", "requested_by": "a1", "reason": REASON})
+    assert "./cg guide X" in p and "split it" in p and "referee it" in p and "disprove" in p
+
+
+def test_swarm_roles(esc_project):
+    tmp, g, fake = esc_project
+    g.conn.execute("UPDATE escalations SET status='cancelled'")         # roles only, no escalation
+    env = dict(os.environ, CG_ROOT=str(tmp), CG_CLAUDE=str(fake), FAKE_MODE="work", CG_FOREGROUND="1",
+               CG_DEADLINE_SECONDS="8")
+    subprocess.run([str(REPO / "scripts" / "swarm.sh"), "2", "--roles", "reviewer@claude-fable-5-2,prover",
+                    "--token-cap", "0"], env=env, check=True, timeout=70, capture_output=True)
+    calls = [c for c in re.split(r"^call ", (tmp / "calls.txt").read_text(), flags=re.M) if c.strip()]
+    rev = [c for c in calls if c.startswith("agent-1")]
+    prov = [c for c in calls if c.startswith("agent-2")]
+    assert rev and all("Your role in this swarm is reviewer" in c and "--model claude-fable-5-2" in c for c in rev)
+    assert prov and all("Your role in this swarm is prover" in c and "--model" not in c for c in prov)
+    assert json.loads((tmp / ".cg" / "run.json").read_text())["roles"] == ["reviewer@claude-fable-5-2", "prover"]
+    bad = subprocess.run([str(REPO / "scripts" / "swarm.sh"), "1", "--roles", "wizard"], env=env,
+                         capture_output=True, text=True)
+    assert bad.returncode == 2 and "bad --roles" in bad.stdout

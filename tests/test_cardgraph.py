@@ -43,6 +43,14 @@ class FakeRunner:
         return True, "Build completed successfully."
 
     def run_file(self, path):
+        if "Probes/" in str(path):                       # triviality probe / witness
+            src = (self.project / path).read_text()
+            if "cg_triviality_probe" in src:
+                return ("FAKE: TRIVIAL" in src), ""
+            return ("FAKE: BADWITNESS" not in src), ("error: bad witness" if "FAKE: BADWITNESS" in src else "")
+        if "Checks/" not in str(path):                  # a draft compiled by `cg check`
+            d = self.directives(Path(path).read_text() if Path(path).is_absolute() else (self.project / path).read_text())
+            return ("CE" not in d), ("error: unknown identifier 'foo'" if "CE" in d else "")
         chk = (self.project / path).read_text()
         sub = re.search(r"import (Solutions\.Sub_\d+)", chk).group(1)
         src = (self.project / (sub.replace(".", "/") + ".lean")).read_text()
@@ -51,6 +59,8 @@ class FakeRunner:
             return False, "Chk.lean:5:0: error: CG_NO_SOLUTION: no top-level constant `solution`"
         if "WA" in d:
             return False, "Chk.lean:5:0: error: CG_TYPE_MISMATCH\n  solution : True\n  expected : False"
+        if "RESTATE" in d:
+            return False, "Chk.lean:6:0: error: CG_RESTATEMENT: `L.a` states exactly `R`"
         if "AXIOMS" in d:
             axioms = d["AXIOMS"]
         else:
@@ -336,7 +346,7 @@ def test_assemble_requires_proved(env, tmp_path):
 
 def test_release_all_and_stale_pending(env):
     cfg, g, mirror = env
-    card(g, mirror, "A"); card(g, mirror, "B")
+    card(g, mirror, "A", root=True); card(g, mirror, "B", root=True)
     g.claim("A", "x", 600); g.claim("B", "x", 600); g.claim("A", "y", 600, force=True)
     assert g.release_all("x") == 1           # A was taken over by y
     assert g.q1("SELECT agent FROM claims")["agent"] == "y"
@@ -467,3 +477,60 @@ def test_author_credit(env):
     agents = {a["name"]: a for a in state(cfg)["agents"]}
     assert agents["agent-2"]["accepted"] == 1 and agents["agent-1"]["accepted"] == 1
     assert card_detail(cfg, "T.a")["submissions"][0]["author"] == "agent-2"
+
+
+
+def test_ladder_stages_open_in_order_with_history(env):
+    from cardgraph import ladder
+    cfg, g, mirror = env
+    card(g, mirror, "Stage1", root=True)
+    publish_card(g, mirror, name="Stage2", preamble="", statement="theorem Stage2 (n : Nat) : n + 0 = n := by sorry",
+                 nl="Stage 2.", source="", agent="human", after_root="Stage1")
+    assert g.root_state(g.card("Stage2")) == "locked until Stage1 is proved"
+    assert [i["card"]["name"] for i in g.frontier()] == ["Stage1"]
+    v = submit(g, mirror, "Stage1")
+    assert v.status == "ACCEPTED"
+    files = ladder.write_history(g, cfg, "Stage1")
+    assert len(files) == 1 and files[0].name == "history_Stage1.md"
+    assert "theorem solution" in files[0].read_text()
+    refs = g.refs_for("Stage2")
+    assert refs and refs[0][0] == "Stage2"
+    assert [i["card"]["name"] for i in g.frontier()] == ["Stage2"]   # stage 2 is open now
+
+
+def test_roots_need_approval(env):
+    cfg, g, mirror = env
+    publish_card(g, mirror, name="R", preamble="", statement="theorem R (n : Nat) : n + 0 = n := by sorry",
+                 nl="r", source="", agent="human", is_root=True, approved=False)
+    assert g.frontier() == [] and g.root_state(g.card("R")) == "awaiting approval"
+    g.approve("R")
+    assert [i["card"]["name"] for i in g.frontier()] == ["R"]
+
+
+def test_milestones_on_frontier_and_required_in_proof(env):
+    cfg, g, mirror = env
+    card(g, mirror, "R", root=True)
+    publish_card(g, mirror, name="M1", preamble="", statement="theorem M1 (n : Nat) : n + 0 = n := by sorry",
+                 nl="m1", source="", agent="human", milestone_of="R")
+    # the milestone is workable before any sketch exists, alongside the root itself
+    assert {i["card"]["name"] for i in g.frontier()} == {"R", "M1"}
+    v = submit(g, mirror, "R")                       # direct proof ignoring the milestone
+    assert v.status == "FAILED" and "milestones (M1)" in v.message
+    assert submit(g, mirror, "R", imports=["Theorems.Thm_M1"]).status == "SKETCH_ACCEPTED"
+    v = verify_submission(g, mirror, card_name="R", agent="human", skip_milestones=True, allow_proved=True,
+                          source="theorem solution (n : Nat) : n + 0 = n := rfl\n")
+    assert v.status == "ACCEPTED"
+
+
+def test_unneeded_cards_cannot_be_claimed(env):
+    """R8: once a root is proved another way, its pending sketch children are dead weight."""
+    cfg, g, mirror = env
+    card(g, mirror, "R", root=True); card(g, mirror, "L.a")
+    assert submit(g, mirror, "R", imports=["Theorems.Thm_L_a"]).status == "SKETCH_ACCEPTED"
+    assert g.card("L.a")["id"] in g.needed_ids()
+    g.claim("L.a", "a1", 600); g.release("L.a", "a1")
+    assert submit(g, mirror, "R").status == "ACCEPTED"          # R proved directly after all
+    assert g.card("L.a")["id"] not in g.needed_ids()
+    with pytest.raises(GraphError, match="not needed by any open root"):
+        g.claim("L.a", "a2", 600)
+    g.claim("L.a", "human", 600, force=True)                    # humans can still force it

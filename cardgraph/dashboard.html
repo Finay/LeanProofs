@@ -376,6 +376,21 @@ function renderFeed() {
     `<li><span class="k">${esc(i.k)}</span><span class="v">${i.v} <span style="color:var(--ink-3)">${ago(i.t)}</span></span></li>`).join("");
 }
 
+function metricsHTML(m) {
+  if (!m || m.error) return "";
+  const dur = s => s == null ? "not yet" : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
+  const rows = [
+    ["Time to proved", m.time_to_proved_s == null ? `not yet (${dur(m.elapsed_s)} so far)` : dur(m.time_to_proved_s)],
+    ["Tree", `${m.cards} card${m.cards === 1 ? "" : "s"}, depth ${m.depth}, ${m.sketches} sketch${m.sketches === 1 ? "" : "es"}`],
+    ["Failures", `${m.failed_verifications} failed verifications, ${m.failed_checks} failed checks, ${m.stalls} stalls`],
+    ["Escalations", String(m.escalations)],
+    ["Tokens", m.tokens ? `${fmtTok(m.tokens)}${m.tokens_per_accepted ? `, ${fmtTok(m.tokens_per_accepted)} per accepted proof` : ""}` : "none recorded"],
+  ];
+  if (m.wasted_proofs) rows.push(["Unused proofs", m.wasted_proofs.length ? m.wasted_proofs.join(", ") : "none"]);
+  if (m.state && m.state !== "live") rows.unshift(["Root", m.state]);
+  return `<h3>Run metrics</h3><ul class="rows">${rows.map(([k, v]) => `<li><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></li>`).join("")}</ul>`;
+}
+
 async function renderDetail() {
   const el = document.getElementById("detail");
   if (!selectedCard) return;
@@ -389,6 +404,8 @@ async function renderDetail() {
     <div class="stmt-nl">${nl}</div>
     <pre>${esc(d.statement)}</pre>
     ${d.source ? `<div class="sub">Source: ${esc(d.source)}</div>` : ""}
+    ${metricsHTML(d.metrics)}
+    ${d.guide ? `<h3>Guide</h3><div class="stmt-nl">${d.guide.split(/\n\s*\n/).map(p => `<p>${md(p)}</p>`).join("")}</div>` : ""}
     <h3>Reviews</h3>
     ${d.reviews.length ? `<ul class="rows">${d.reviews.map(v => `<li><span class="k ${v.verdict === "ok" ? "ok" : "bad"}">${esc(v.verdict)} ${esc(v.agent)}</span><span class="v">${esc(v.comment)}</span></li>`).join("")}</ul>` : `<p class="sub">Nobody has checked this statement yet.</p>`}
     <h3>Attempts</h3>

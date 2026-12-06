@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Launch a swarm of headless Claude Code agents against the local card graph.
 #
-#   scripts/swarm.sh N [hours] [--token-cap TOKENS] [--foreground]
+#   scripts/swarm.sh N [hours] [--token-cap TOKENS] [--roles SPEC] [--foreground]
 #   scripts/swarm.sh stop               # stop the running swarm (agents and their sessions)
 #
 # Defaults: hours = 168 (7 days), --token-cap 200M. The swarm detaches itself
@@ -23,6 +23,10 @@
 # printed reset time, or exponential back-off if no time is found or the session
 # crashed fast. With the 7-day default the swarm resumes after 5-hour and weekly
 # resets. Transient 429/529s are retried inside Claude Code (CLAUDE_CODE_RETRY_WATCHDOG=1).
+#
+# Roles (--roles or CG_ROLES, e.g. "prover:5,skeptic,reviewer,planner@claude-fable-5-2"): see
+# cardgraph/roles.py and the "Role:" sections of agents/SOLVER.md. Default: mostly provers, plus a
+# reviewer from 4 agents, a skeptic from 6 and a planner from 8.
 #
 # Logs: .cg/logs/<agent>.log   Scratch: .cg/agents/<agent>/
 # Env knobs: CG_MODEL (--model), CG_SESSION_BUDGET_USD (--max-budget-usd),
@@ -66,13 +70,15 @@ if [[ "${1:-}" == "stop" ]]; then
 fi
 
 # ---------------------------------------------------------------- arguments
-N=""; HOURS=168; TOKEN_CAP="${CG_TOKEN_CAP:-200M}"; FOREGROUND="${CG_FOREGROUND:-0}"
+N=""; HOURS=168; TOKEN_CAP="${CG_TOKEN_CAP:-200M}"; FOREGROUND="${CG_FOREGROUND:-0}"; ROLE_SPEC="${CG_ROLES:-}"
 ARGS=("$@")
 while (( $# )); do
   case "$1" in
     --token-cap) TOKEN_CAP="${2:?--token-cap needs a value like 200M}"; shift 2 ;;
     --token-cap=*) TOKEN_CAP="${1#*=}"; shift ;;
     --foreground) FOREGROUND=1; shift ;;
+    --roles) ROLE_SPEC="${2:?--roles needs a spec like prover:5,skeptic,reviewer,planner}"; shift 2 ;;
+    --roles=*) ROLE_SPEC="${1#*=}"; shift ;;
     -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) if [[ -z "$N" ]]; then N="$1"; else HOURS="$1"; fi; shift ;;
   esac
@@ -80,6 +86,8 @@ done
 [[ "$N" =~ ^[0-9]+$ && "$N" -ge 1 ]] || { echo "usage: scripts/swarm.sh N [hours] [--token-cap TOKENS] [--foreground] | stop"; exit 2; }
 TOKEN_CAP_N=$(PYTHONPATH="$ROOT" python3 -c "from cardgraph.usage import parse_tokens; print(parse_tokens('$TOKEN_CAP'))") \
   || { echo "bad --token-cap '$TOKEN_CAP' (use e.g. 200M, 1.5B, 0 for no cap)"; exit 2; }
+mapfile -t ROLES < <(PYTHONPATH="$ROOT" python3 -m cardgraph.roles "$N" "$ROLE_SPEC")
+(( ${#ROLES[@]} == N )) || { echo "bad --roles '$ROLE_SPEC' (see python3 -m cardgraph.roles)"; exit 2; }
 [[ -f cg.json ]] || { echo "run ./cg init first"; exit 1; }
 "$CG" status >/dev/null
 mkdir -p .cg/logs .cg/agents
@@ -102,7 +110,8 @@ RUN_ID="$(date +%Y%m%d-%H%M%S)"
 python3 - "$RUNINFO" <<EOF
 import json, sys, time
 json.dump({"run": "$RUN_ID", "started": time.time(), "deadline": $DEADLINE, "agents": $N,
-           "token_cap": $TOKEN_CAP_N, "pid": $$, "ended": None, "end_reason": None},
+           "token_cap": $TOKEN_CAP_N, "pid": $$, "ended": None, "end_reason": None,
+           "roles": "${ROLES[*]}".split()},
           open(sys.argv[1], "w"), indent=2)
 EOF
 
@@ -126,6 +135,8 @@ cap_reached() {
 
 run_agent() {
   local name="$1" scratch="$PROJECT/.cg/agents/$1" log="$PROJECT/.cg/logs/$1.log"
+  local role_token="${2:-prover}" role role_model=""
+  role="${role_token%%@*}"; [[ "$role_token" == *@* ]] && role_model="${role_token#*@}"
   local out="$scratch/.last_session.out" backoff=0 start end rc decision wait reason
   local esc esc_id esc_prompt esc_note
   local -a model_args
@@ -140,20 +151,34 @@ run_agent() {
       echo "[$(stamp)] frontier empty; $name exiting" >> "$log"; break
     fi
     # A pending model escalation goes first (only granted while usage remains; see escalation.py).
-    esc=$("$CG" --agent "$name" escalation-take --run "$RUN_ID" --cap "$TOKEN_CAP_N" 2>>"$log" || true)
+    # Reviewers and skeptics don't take escalations: those are for the agents that build proofs.
+    esc=""
+    if [[ "$role" == prover || "$role" == planner ]]; then
+      esc=$("$CG" --agent "$name" escalation-take --run "$RUN_ID" --cap "$TOKEN_CAP_N" 2>>"$log" || true)
+    fi
     esc_id=""; esc_prompt=""; model_args=(${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"})
+    [[ -n "$role_model" ]] && model_args=(--model "$role_model")
     if [[ -n "$esc" ]]; then
       esc_id=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["id"])' "$esc")
       esc_prompt=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["prompt"])' "$esc")
       model_args=(--model "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["model"])' "$esc")")
       [[ -n "${CG_SESSION_BUDGET_USD:-}" ]] && model_args+=(--max-budget-usd "$CG_SESSION_BUDGET_USD")
+    elif [[ "$role" == reviewer ]]; then
+      # Reviewers work on cards nobody has checked yet, claimed or not; wait if there are none.
+      if "$CG" frontier --claimed --unreviewed --limit 1 2>/dev/null | grep -q "frontier is empty"; then
+        sleep_until_deadline_or 60; continue
+      fi
+    elif [[ "$role" == skeptic ]]; then
+      :   # skeptics may attack any open card, claimed or not
     elif "$CG" frontier --limit 1 2>/dev/null | grep -q "frontier is empty"; then
       # Every open card is claimed by someone else: wait instead of starting idle sessions.
       sleep_until_deadline_or 60; continue
     fi
     echo "[$(stamp)] session start${esc_id:+ (escalation #$esc_id: ${model_args[1]})}" >> "$log"
     # Agents may only run ./cg, so they cannot echo env vars: state identity in the prompt too.
-    local prompt="${esc_prompt}You are agent \"$name\"; your scratch directory is $scratch. Read $ROOT/agents/SOLVER.md and follow its loop. First check your scratch directory for drafts left by your previous sessions (a session can be cut off by a usage limit) and resume any that still matter. Work until the frontier is empty or your budget is nearly spent, then release your claims and post a summary."
+    local role_line=""
+    [[ -z "$esc_id" ]] && role_line="Your role in this swarm is $role: follow the section \"Role: $role\" in SOLVER.md. "
+    local prompt="${esc_prompt}You are agent \"$name\"; your scratch directory is $scratch. Read $ROOT/agents/SOLVER.md and follow its loop. ${role_line} First check your scratch directory for drafts left by your previous sessions (a session can be cut off by a usage limit) and resume any that still matter. Work until the frontier is empty or your budget is nearly spent, then release your claims and post a summary."
     start=$(date +%s.%N)
     if CG_AGENT="$name" CG_SCRATCH="$scratch" CLAUDE_CODE_RETRY_WATCHDOG=1 "$CLAUDE" -p "$prompt" \
          ${model_args[@]+"${model_args[@]}"} \
@@ -183,7 +208,7 @@ run_agent() {
       "$CG" --agent "$name" post "pausing ${wait}s: $reason" >/dev/null 2>&1 || true
       sleep_until_deadline_or "$wait"
     else
-      sleep 5
+      [[ "$role" == skeptic ]] && sleep_until_deadline_or 120 || sleep 5   # skeptics pace themselves
     fi
   done
 }
@@ -198,7 +223,7 @@ finish() {
 
 : > "$PIDS"
 for i in $(seq 1 "$N"); do
-  run_agent "agent-$i" &
+  run_agent "agent-$i" "${ROLES[$((i-1))]}" &
   echo $! >> "$PIDS"
   sleep 2
 done

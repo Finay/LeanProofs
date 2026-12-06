@@ -30,7 +30,7 @@ def env(tmp_path_factory):
 
 def pub(g, mirror, name, stmt, preamble=""):
     publish_card(g, mirror, name=name, preamble=preamble, statement=stmt, nl=name,
-                 source="test", agent="alice", is_root=(name == "Demo.root"))
+                 source="test", agent="alice", is_root=(name == "Demo.root"), trivial_ok=True)
 
 
 def sub(g, mirror, name, src, kind="prove"):
@@ -99,3 +99,23 @@ def test_sorry_via_warning_path_on_real_lean(env, tmp_path):
     f.write_text("theorem x : 1 = 2 := by sorry\n")
     ok, out = check_draft(mirror, str(f))
     assert not ok, out
+
+
+
+def test_gates_on_real_lean(env):
+    """R4 triviality probe and R3 restatement gate, with the real Lean toolchain."""
+    from cardgraph.verify import PublishError
+    cfg, g, mirror = env
+    with pytest.raises(PublishError, match="carries no content"):
+        publish_card(g, mirror, name="Gate.triv", preamble="", statement=
+                     "theorem Gate.triv (n : Nat) : n + 0 = n := by sorry", nl="t", source="", agent="a")
+    # not closed by the tactic battery (needs an induction), so it is accepted
+    publish_card(g, mirror, name="Gate.parent", preamble="", statement=
+                 "theorem Gate.parent (l : List Nat) : (l ++ []).reverse.reverse = l := by sorry",
+                 nl="p", source="", agent="a", trivial_ok=True)
+    publish_card(g, mirror, name="Gate.copy", preamble="", statement=
+                 "theorem Gate.copy (l : List Nat) : (l ++ []).reverse.reverse = l := by sorry",
+                 nl="c", source="", agent="a", trivial_ok=True)
+    v = sub(g, mirror, "Gate.parent", "import Theorems.Thm_Gate_copy\n\n"
+            "theorem solution (l : List Nat) : (l ++ []).reverse.reverse = l := Gate.copy l\n")
+    assert v.status == "FAILED" and "restates" in v.message, v.message

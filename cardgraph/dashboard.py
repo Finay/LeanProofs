@@ -226,7 +226,16 @@ def card_detail(cfg: Config, name: str) -> dict | None:
             "SELECT DISTINCT c.name FROM sub_children sc JOIN submissions s ON s.id=sc.submission_id"
             " JOIN cards c ON c.id=s.card_id WHERE sc.card_id=? AND s.status IN"
             " ('ACCEPTED','SKETCH_ACCEPTED')", (c["id"],))]
-        return {"name": c["name"], "status": c["status"], "nl": c["nl"], "source": c["source"],
+        metrics = None
+        if c["is_root"]:
+            from . import metrics as m_
+            from .graph import Graph
+            try:
+                metrics = m_.root_metrics(Graph(conn), c["name"])
+            except Exception as e:   # never break the detail panel over metrics
+                metrics = {"error": str(e)}
+        return {"metrics": metrics, "guide": c["guide"] if "guide" in c.keys() else "",
+                "name": c["name"], "status": c["status"], "nl": c["nl"], "source": c["source"],
                 "preamble": c["preamble"], "statement": c["statement"], "created_by": c["created_by"],
                 "deprecated_reason": c["deprecated_reason"], "submissions": subs, "reviews": reviews,
                 "posts": posts, "parents": parents, "module": f"Theorems.Thm_{c['slug']}"}

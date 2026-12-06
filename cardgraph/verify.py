@@ -122,12 +122,45 @@ def publish_definition(g: Graph, mirror: Mirror, *, name: str, code: str, nl: st
             raise PublishError(str(e))
 
 
+LAST_PUBLISH_WARNINGS: list[str] = []
+TRIVIAL_TACTICS_CORE = "first | decide | omega | simp_all"
+TRIVIAL_TACTICS_MATHLIB = "first | decide | omega | simp_all | tauto | norm_num"
+
+
+def _compile_probe(mirror: Mirror, stem: str, src: str) -> tuple[bool, str]:
+    """Compile a throwaway file against the mirror (no lock needed: nothing is built)."""
+    d = mirror.dir / "Probes"
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"{stem}.lean"
+    f.write_text(src)
+    try:
+        ok, out = mirror.runner.run_file(f"Probes/{stem}.lean")
+    finally:
+        f.unlink(missing_ok=True)
+    return ok and not _has_error(out) and not _sorry_warning(out), out
+
+
+def _is_trivial(mirror: Mirror, slug: str, preamble: str, statement: str, name: str) -> bool:
+    """R4 triviality probe: does a fixed tactic battery close the statement by itself?"""
+    head = text.statement_head(statement)
+    head = re.sub(rf"^(\s*theorem\s+){re.escape(name)}", r"\1cg_triviality_probe", head, count=1)
+    tactics = TRIVIAL_TACTICS_MATHLIB if mirror.cfg.mathlib_rev else TRIVIAL_TACTICS_CORE
+    src = (preamble.rstrip() + "\n\nset_option maxHeartbeats 200000 in\n" + head +
+           f" := by\n  {tactics}\n")
+    if mirror.cfg.mathlib_rev:
+        src = text.insert_imports(src, ["Mathlib.Tactic"])
+    ok, _ = _compile_probe(mirror, f"Probe_{slug}", src)
+    return ok
+
+
 def card_module_text(preamble: str, statement: str) -> str:
     return preamble.rstrip() + "\n\n" + statement.strip() + "\n"
 
 
 def publish_card(g: Graph, mirror: Mirror, *, name: str, preamble: str, statement: str,
-                 nl: str, source: str, agent: str, is_root=False, priority=0, refs: str = "") -> int:
+                 nl: str, source: str, agent: str, is_root=False, priority=0, refs: str = "",
+                 after_root: str | None = None, milestone_of: str | None = None,
+                 approved: bool = True, witness: str = "", trivial_ok: bool = False) -> int:
     if err := text.validate_name(name):
         raise PublishError(err)
     if err := text.validate_statement(name, statement):
@@ -151,10 +184,27 @@ def publish_card(g: Graph, mirror: Mirror, *, name: str, preamble: str, statemen
         if not ok:
             mirror.remove_module(module)
             raise PublishError("statement failed to elaborate:\n" + _trim(out))
+        LAST_PUBLISH_WARNINGS.clear()
+        if not trivial_ok and _is_trivial(mirror, slug, preamble, statement, name):
+            mirror.remove_module(module)
+            raise PublishError(
+                "standard tactics (decide/omega/simp_all/tauto/norm_num) prove this statement outright, so "
+                "as a card it carries no content: inline it in your proof, or check the statement says what "
+                "you meant (a vacuous hypothesis?). Pass --allow-trivial if it really should be a card.")
+        if witness.strip():
+            wok, wout = _compile_probe(mirror, f"Witness_{slug}", witness)
+            if not wok:
+                mirror.remove_module(module)
+                raise PublishError("the --witness-file does not compile without sorry:\n" + _trim(wout))
+        elif re.search(r"\(h[\w']*\s*:", statement):
+            LAST_PUBLISH_WARNINGS.append(
+                "this card has hypotheses but no --witness-file showing they can hold together; "
+                "a statement with unsatisfiable hypotheses is vacuously true")
         try:
             return g.insert_card(name=name, preamble=preamble, statement=statement, nl=nl,
                                  source=source, agent=agent, is_root=is_root, priority=priority,
-                                 refs=refs)
+                                 refs=refs, after_root=after_root, milestone_of=milestone_of,
+                                 approved=approved, witness=witness)
         except GraphError as e:
             mirror.remove_module(module)
             raise PublishError(str(e))
@@ -167,7 +217,7 @@ ALREADY_PROVED = ("{name} is already Proved, so another proof adds nothing; noth
 
 
 def _judge(g: Graph, mirror: Mirror, card, kind: str, source: str, sid: int,
-           allow_proved: bool = False) -> Verdict:
+           allow_proved: bool = False, skip_milestones: bool = False) -> Verdict:
     if bad := text.banned_tokens(source):
         return Verdict("FAILED", f"banned tokens: {', '.join(bad)}")
     if text.has_sorry(source):
@@ -181,6 +231,11 @@ def _judge(g: Graph, mirror: Mirror, card, kind: str, source: str, sid: int,
         if g.reaches(c, card["id"]):
             return Verdict("FAILED", f"cycle: {g.card_by_id(c)['name']} already depends on "
                                      f"{card['name']}")
+    if kind == "prove" and not skip_milestones:
+        ms = {m["id"]: m["name"] for m in g.milestones(card["id"])}
+        if ms and not ms.keys() & set(children):
+            return Verdict("FAILED", f"{card['name']} has blueprint milestones ({', '.join(ms.values())}); "
+                                     "prove it with a sketch that imports them (see its refs), not in one file.")
 
     sub_mod, chk_mod = f"Solutions.Sub_{sid}", f"Checks.Chk_{sid}"
     with mirror.lock():
@@ -196,8 +251,13 @@ def _judge(g: Graph, mirror: Mirror, card, kind: str, source: str, sid: int,
                 return Verdict("CE", _trim(out))
             if _sorry_warning(out, f"Solutions/Sub_{sid}.lean"):
                 return Verdict("SORRY", _trim(out))
-            check = (f"import CG.Util\nimport {sub_mod}\nimport Theorems.Thm_{card['slug']}\n\n"
-                     f"#cg_check solution {card['name']} {kind}\n#print axioms solution\n")
+            # R3: no child may restate the card or one of its ancestors (offloading the goal)
+            ancestors = [card] + [g.card_by_id(a) for a in g.ancestors(card["id"])]
+            anc_imports = "".join(f"import Theorems.Thm_{a['slug']}\n" for a in ancestors[1:])
+            restate = "".join(f"#cg_not_restatement {g.card_by_id(c)['name']} {a['name']}\n"
+                              for c in children for a in ancestors)
+            check = (f"import CG.Util\nimport {sub_mod}\nimport Theorems.Thm_{card['slug']}\n{anc_imports}\n"
+                     f"#cg_check solution {card['name']} {kind}\n{restate}#print axioms solution\n")
             mirror.write(mirror.dir / "Checks" / f"Chk_{sid}.lean", check)
             ok, out = mirror.runner.run_file(f"Checks/Chk_{sid}.lean")
         finally:
@@ -209,6 +269,11 @@ def _judge(g: Graph, mirror: Mirror, card, kind: str, source: str, sid: int,
         return Verdict("FAILED", "no top-level `theorem solution` (do not wrap it in a namespace)")
     if "CG_TYPE_MISMATCH" in out or "CG_BAD_KIND" in out:
         return Verdict("WA", _trim(out))
+    if "CG_RESTATEMENT" in out:
+        line = next((l for l in out.splitlines() if "CG_RESTATEMENT" in l), "CG_RESTATEMENT")
+        return Verdict("FAILED", "a child card restates its parent or an ancestor, so the sketch makes no "
+                                 "progress: " + line.split("CG_RESTATEMENT:", 1)[-1].strip() +
+                                 ". Split the difficulty into genuinely easier lemmas.")
     if not ok or _has_error(out) or "CG_TYPE_EQ" not in out:
         # e.g. the submission redeclares the target's name, so both imports clash
         return Verdict("FAILED", "check step failed:\n" + _trim(out))
@@ -232,7 +297,7 @@ def _judge(g: Graph, mirror: Mirror, card, kind: str, source: str, sid: int,
 
 def verify_submission(g: Graph, mirror: Mirror, *, card_name: str, source: str, agent: str,
                       kind: str = "prove", explanation: str = "", author: str | None = None,
-                      allow_proved: bool = False) -> Verdict:
+                      allow_proved: bool = False, skip_milestones: bool = False) -> Verdict:
     """Verify a proof or disproof. `author` credits the agent who wrote the proof when
     someone else submits it. A proof of an already-Proved card is refused without being
     recorded unless `allow_proved` (disproofs are always checked: one would expose a Conflict)."""
@@ -251,7 +316,7 @@ def verify_submission(g: Graph, mirror: Mirror, *, card_name: str, source: str, 
         mirror.remove_module(f"Checks.Chk_{stale}")
     sid = g.new_submission(card["id"], agent, kind, source, explanation, author)
     try:
-        v = _judge(g, mirror, card, kind, source, sid, allow_proved)
+        v = _judge(g, mirror, card, kind, source, sid, allow_proved, skip_milestones)
     except Exception:
         v = Verdict("ERROR", traceback.format_exc()[-MAX_MSG:])
     v.submission_id = sid

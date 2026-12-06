@@ -32,7 +32,7 @@ def test_cli_flow(project, capsys):
     (project / "root.lean").write_text("theorem Demo.root (n : Nat) : n = n := by sorry")
     (project / "child.lean").write_text("theorem Demo.child (n : Nat) : n = n := by sorry")
     assert run(capsys, "add-card", "--name", "Demo.root", "--statement-file", "root.lean",
-               "--nl", "Reflexivity.", "--root")[0] == 0
+               "--nl", "Reflexivity.", "--root", "--approve")[0] == 0
     assert run(capsys, "--agent", "a2", "add-card", "--name", "Demo.child", "--statement-file",
                "child.lean", "--nl", "Reflexivity again.")[0] == 0
     code, out = run(capsys, "add-card", "--name", "Bad", "--statement", "theorem Bad : True := trivial",
@@ -73,7 +73,7 @@ def test_cli_refs(project, capsys):
     (project / "root.lean").write_text("theorem Demo.root (n : Nat) : n = n := by sorry")
     (project / "child.lean").write_text("theorem Demo.child (n : Nat) : n = n := by sorry")
     assert run(capsys, "add-card", "--name", "Demo.root", "--statement-file", "root.lean",
-               "--nl", "r", "--root", "--refs", "problems/demo/refs")[0] == 0
+               "--nl", "r", "--root", "--approve", "--refs", "problems/demo/refs")[0] == 0
     assert run(capsys, "add-card", "--name", "Demo.child", "--statement-file", "child.lean", "--nl", "c")[0] == 0
     code, out = run(capsys, "refs", "Demo.child")
     assert "no reference material" in out              # not yet in the root's tree
@@ -86,3 +86,40 @@ def test_cli_refs(project, capsys):
                "--nl", "x", "--refs", "no/such/dir")[0] == 1
     assert run(capsys, "set-refs", "Demo.root")[0] == 0   # clear
     assert "no reference material" in run(capsys, "refs", "Demo.child")[1]
+
+
+
+def test_cli_check_logs_per_card_and_release_notes(project, capsys):
+    (project / "c.lean").write_text("theorem Demo.c (n : Nat) : n = n := by sorry")
+    run(capsys, "add-card", "--name", "Demo.c", "--statement-file", "c.lean", "--nl", "c", "--root", "--approve")
+    draft = project / "Demo_c.lean"                       # drafts are named after the card's slug
+    draft.write_text("theorem solution (n : Nat) : n = n := rfl -- FAKE: CE")
+    cli.main(["--agent", "a1", "check", str(draft)])      # FakeRunner.run_file has no CE path; just logs
+    from cardgraph.graph import Graph
+    from cardgraph import db
+    from cardgraph.lean_project import Config
+    g = Graph(db.connect(Config.load().db_path))
+    assert g.q1("SELECT COUNT(*) AS n FROM checks")["n"] == 1
+    run(capsys, "--agent", "a1", "claim", "Demo.c")
+    code, out = run(capsys, "--agent", "a1", "release", "Demo.c", "--tried", "induction", "--failed",
+                    "base case", "--next", "strong induction")
+    assert "recorded as a stall" in out
+    assert "tried: induction | failed at: base case | next idea: strong induction" in run(capsys, "feed")[1]
+    assert "difficulty: 0 failed verifications, 1 stalled sessions" in run(capsys, "show", "Demo.c")[1]
+    run(capsys, "--agent", "a2", "guide", "Demo.c", "--text", "Don't use induction on n.")
+    assert "Don't use induction on n." in run(capsys, "refs", "Demo.c")[1]
+
+
+
+def test_cli_readback_with_fake_claude(project, capsys, monkeypatch):
+    fake = project / "fake-claude"
+    fake.write_text("#!/usr/bin/env bash\n"
+                    "[[ \"$*\" == *'--tools '* && \"$PWD\" != *LeanProofs* ]] || { echo bad-invocation; exit 1; }\n"
+                    "echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"For every natural n, n = n.\",\"usage\":{}}'\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("CG_CLAUDE", str(fake))
+    (project / "r.lean").write_text("theorem Demo.r (n : Nat) : n = n := by sorry")
+    run(capsys, "add-card", "--name", "Demo.r", "--statement-file", "r.lean", "--nl", "reflexivity", "--root")
+    code, out = run(capsys, "readback", "Demo.r")
+    assert code == 0 and "For every natural n, n = n." in out and "./cg approve Demo.r" in out
+    assert "awaiting approval" not in run(capsys, "approve", "Demo.r")[1]

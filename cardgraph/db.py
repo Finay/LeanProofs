@@ -106,6 +106,22 @@ CREATE TABLE IF NOT EXISTS escalations (        -- requests to run a card with a
   outcome TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS stalls (             -- a claim released with no accepted proof (R5)
+  id INTEGER PRIMARY KEY,
+  card_id INTEGER NOT NULL REFERENCES cards(id),
+  agent TEXT NOT NULL,
+  claimed_at REAL,
+  released_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS stalls_card ON stalls(card_id);
+CREATE TABLE IF NOT EXISTS checks (             -- `cg check` outcomes per card (R5)
+  id INTEGER PRIMARY KEY,
+  card_id INTEGER NOT NULL REFERENCES cards(id),
+  agent TEXT NOT NULL,
+  ok INTEGER NOT NULL,
+  created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS checks_card ON checks(card_id, ok);
 CREATE TABLE IF NOT EXISTS posts (
   id INTEGER PRIMARY KEY,
   agent TEXT NOT NULL,
@@ -128,18 +144,34 @@ def connect(path: Path) -> sqlite3.Connection:
     return conn
 
 
-def _add_column(conn: sqlite3.Connection, table: str, name: str, ddl: str) -> None:
+def _add_column(conn: sqlite3.Connection, table: str, name: str, ddl: str) -> bool:
+    """Add a column if missing. True if this call added it."""
     if name in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
-        return
+        return False
     try:
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
+        return True
     except sqlite3.OperationalError as e:  # another process migrated first
         if "duplicate column" not in str(e):
             raise
+        return False
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
     """Additive, idempotent schema upgrades for databases created by older versions."""
+    _add_column(conn, "claims", "claimed_at", "claimed_at REAL")
+    # R5: distilled per-card guide (dead ends, what to try), written by escalated/analyst sessions
+    _add_column(conn, "cards", "guide", "guide TEXT NOT NULL DEFAULT ''")
+    # R1: ladder stage; this root opens only once `after_root` is Proved
+    _add_column(conn, "cards", "after_root", "after_root INTEGER REFERENCES cards(id)")
+    # R2: milestone of a (usually root) card, published from its blueprint before launch
+    _add_column(conn, "cards", "milestone_of", "milestone_of INTEGER REFERENCES cards(id)")
+    # R4: optional witness (Lean showing the hypotheses are satisfiable) and root read-back
+    _add_column(conn, "cards", "witness", "witness TEXT NOT NULL DEFAULT ''")
+    _add_column(conn, "cards", "readback", "readback TEXT NOT NULL DEFAULT ''")
+    # R4: roots reach the frontier only once approved by the operator (after a read-back)
+    if _add_column(conn, "cards", "approved_at", "approved_at REAL"):
+        conn.execute("UPDATE cards SET approved_at=created_at WHERE is_root=1")  # roots that predate the gate
     _add_column(conn, "sessions", "model", "model TEXT NOT NULL DEFAULT ''")
     _add_column(conn, "sessions", "transcript",
                 # Claude Code session id when imported from a local transcript (cg import-usage)

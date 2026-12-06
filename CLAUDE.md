@@ -18,6 +18,8 @@ That run had one key lesson. Agents without shared external state "lost track of
 ./cg verify CARD sol.lean [--disprove] [--explain-file e.md] [--author AGENT] [--allow-proved]
 ./cg check draft.lean                      # compile against the mirror; records nothing, takes no lock
 ./cg refs CARD                             # curated reference files for a card (its own refs dir + its ancestors')
+./cg readback CARD && ./cg approve CARD   # blind read-back of a new root, then put it on the frontier
+./cg metrics [ROOT]                         # per-root run metrics
 ./cg assemble ROOT --build                 # end-to-end gate (see below)
 ./cg dashboard [--port 9000]               # live read-only web view of every root's tree, agents and activity
 #   binds 127.0.0.1 only; tailnet access is `tailscale serve --bg --https=9000 http://127.0.0.1:9000`
@@ -69,6 +71,22 @@ python3 -m pytest tests/test_cardgraph.py::test_sketch_and_propagation   # one t
 `scripts/swarm.sh` runs each agent as a loop of `claude -p` sessions with `CG_AGENT`/`CG_SCRATCH` set. Permissions are `--permission-mode acceptEdits` and an `--allowedTools` list (`Bash(./cg:*)`, file tools, web). The agents' playbook is `agents/SOLVER.md`. Keep it in sync with the CLI and the verifier rules whenever either changes. Optional knobs are `CG_MODEL` and `CG_SESSION_BUDGET_USD`. Logs go to `.cg/logs/`.
 
 **Runs.** `swarm.sh` detaches itself (`setsid nohup`, output in `.cg/swarm.out`) so a run outlives the Claude Code session that started it; `--foreground`/`CG_FOREGROUND=1` keeps it attached (tests use this). It refuses to start while another swarm's loops are alive. Each run gets an id and `.cg/run.json` (`run`, `started`, `deadline`, `agents`, `token_cap`, `ended`, `end_reason`), which the dashboard reads. Defaults: 7-day deadline and a 200M-token cap (`--token-cap`, `CG_TOKEN_CAP`; `0` = none). The cap is checked before each session, so a run can overshoot by at most one session per agent.
+
+**Research-driven workflow** (see `research/ai_assisted_proofs/report.md`, recommendations R1–R10):
+- **R1, ladders:** `cards.after_root` makes a root a ladder stage. `Graph.roots()` only returns *live* roots, i.e. approved and not locked behind an unproved stage. When a root is proved, `cg verify` calls `ladder.write_history`, which writes `history_<slug>.md` (tree, explanations, Lean) into each successor's refs, creating `.cg/refs/<slug>` if needed.
+- **R2, milestones:** `cards.milestone_of`. Milestones are enqueued on the frontier from their parent regardless of sketches. `_judge` refuses a `prove` of a card with milestones unless it imports one (`--skip-milestones` overrides).
+- **R3, no restating:** the check file adds `#cg_not_restatement CHILD ANCESTOR` (defeq, child's universes as metavariables) for every imported child against the card and its ancestors. `CG_RESTATEMENT` → FAILED.
+- **R4, statement checks:**
+  - *triviality probe:* `publish_card` compiles a probe of the statement closed by `first | decide | omega | simp_all | tauto | norm_num` (no `tauto`/`norm_num` without Mathlib) under `Probes/` with `run_file`. If it compiles, the card is refused unless `trivial_ok`.
+  - *witness:* `--witness-file` must compile without `sorry`. Otherwise cards with `(h… :` binders get a warning.
+  - *approval:* roots need `approved_at` (`cg approve`; `add-card --root --approve` sets it, and programmatic `publish_card` defaults to approved). The migration approves pre-existing roots.
+  - *read-back:* `cg readback` runs a tool-less `claude -p` (`--tools ""`, temp cwd, `CG_CLAUDE` for tests) over the Lean and its definitions only.
+- **R5, failure memory:** `claims.claimed_at`. `Graph._record_stalls` logs a stall when a claim is released (`release`, `release-all`) with the card still Open and no accepted submission since it was claimed. `cg check` logs to `checks`, with the card given by `--card` or inferred from the `<slug>.lean` file name. `escalation.eligible` accepts any of 3 failed verifications, 2 stalls or 10 failed checks (all in `cg.json`), because agents compile with `cg check` and almost never submit failing proofs. `cards.guide` (`cg guide`) is printed first by `show` and `refs`. `release --tried/--failed/--next` posts a structured note.
+- **R6, wider escalation:** the escalated prompt makes the session write the card's guide first, then prove, split, referee (disprove or flag) or flag a sibling sketch.
+- **R7, roles:** `cardgraph/roles.py` (`prover`, `reviewer`, `skeptic`, `planner`, optionally `@model`). `swarm.sh --roles` / `CG_ROLES` assigns one per agent (default: a reviewer from 4 agents, a skeptic from 6, a planner from 8). Only provers and planners take escalations. Reviewers wait unless `frontier --claimed --unreviewed` is non-empty, and skeptics pace at 120 s. Role text lives in the "Role:" sections of `agents/SOLVER.md`; `run.json` records the roles.
+- **R8, unneeded cards:** `Graph.needed_ids()` is the set of open cards reachable from live open roots through open cards. `claim` refuses anything else (`force` overrides) and `cg show` prints NOT NEEDED.
+- **R9:** the corresponding prompt rules are in `agents/SOLVER.md`.
+- **R10, metrics:** `cardgraph/metrics.py` / `cg metrics` / the dashboard's root detail panel report time to proved, tree size, depth and sketches, failed verifications and checks, stalls, escalations, tokens per accepted proof, and proved cards unused by the assembled tree.
 
 **Backfilling usage.** `cg import-usage` reads Claude Code's local transcripts (`~/.claude/projects/<project path with non-alphanumerics as ->/*.jsonl`) of swarm sessions (first prompt mentions `agents/SOLVER.md`). It sums `usage` over distinct response ids, which matched the JSON totals exactly when checked. It groups sessions into `imported-…` runs by start-time gaps, and skips transcripts already recorded (`sessions.transcript`). Early prompts didn't name the agent, so it infers the agent: the unique submitter in the session's window first, then excluding agents busy in overlapping sessions, otherwise `agent-?`. Transcripts have no cost, so imported sessions have cost 0.
 
