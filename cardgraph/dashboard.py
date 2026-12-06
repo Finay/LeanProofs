@@ -1,0 +1,245 @@
+"""Read-only live dashboard: `cg dashboard` serves the proof trees on a port.
+
+GET /                 the page (dashboard.html)
+GET /api/state        roots with their trees, agents, recent feed, stats
+GET /api/card?name=X  full detail for one card
+
+Opens the database read-only per request, so it never blocks or alters the
+swarm. Agent state is derived from the swarm's log files and claims.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+import time
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from .lean_project import Config
+
+PAGE = Path(__file__).resolve().parent / "dashboard.html"
+STAMP_RE = re.compile(r"^\[(\d{4}-\d\d-\d\dT[\d:]+)[^\]]*\] (.*)$")
+
+
+def _ro(cfg: Config) -> sqlite3.Connection:
+    conn = sqlite3.connect(f"file:{cfg.db_path}?mode=ro", uri=True, timeout=10)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _first_line(s: str) -> str:
+    for line in (s or "").strip().splitlines():
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+def _tree(conn, root_id: int, now: float) -> tuple[dict, dict]:
+    """Nested tree of live sketches. A card reached twice is emitted once and
+    referenced afterwards ({"ref": id}). Returns (tree, counts)."""
+    seen: set[int] = set()
+    counts = {"total": 0, "Proved": 0, "Open": 0, "Disproved": 0, "Conflict": 0, "claimed": 0}
+
+    def node(cid: int) -> dict:
+        if cid in seen:
+            return {"ref": cid}
+        seen.add(cid)
+        c = conn.execute("SELECT * FROM cards WHERE id=?", (cid,)).fetchone()
+        counts["total"] += 1
+        counts[c["status"]] = counts.get(c["status"], 0) + 1
+        claim = conn.execute("SELECT agent, expires_at FROM claims WHERE card_id=? AND expires_at>?",
+                             (cid, now)).fetchone()
+        if claim and c["status"] == "Open":
+            counts["claimed"] += 1
+        rv = conn.execute(
+            "SELECT verdict FROM reviews r WHERE card_id=? AND id=(SELECT MAX(id) FROM reviews"
+            " WHERE card_id=r.card_id AND agent=r.agent)", (cid,)).fetchall()
+        last = conn.execute("SELECT id, agent, status, created_at FROM submissions WHERE card_id=?"
+                            " ORDER BY id DESC LIMIT 1", (cid,)).fetchone()
+        n_att = conn.execute("SELECT COUNT(*) FROM submissions WHERE card_id=?", (cid,)).fetchone()[0]
+        sketches = []
+        for s in conn.execute("SELECT id, agent FROM submissions WHERE card_id=? AND kind='prove'"
+                              " AND status IN ('ACCEPTED','SKETCH_ACCEPTED') ORDER BY id", (cid,)):
+            kids = conn.execute("SELECT c.id, c.status, c.deprecated_at FROM sub_children sc JOIN cards c"
+                                " ON c.id=sc.card_id WHERE sc.submission_id=? ORDER BY c.name",
+                                (s["id"],)).fetchall()
+            dead = any(k["status"] in ("Disproved", "Conflict") or k["deprecated_at"] for k in kids)
+            if not kids:
+                continue  # direct proof: no edges to draw
+            sketches.append({"id": s["id"], "agent": s["agent"], "dead": dead,
+                             "children": [node(k["id"]) for k in kids]})
+        return {
+            "id": cid, "name": c["name"], "status": c["status"],
+            "deprecated": bool(c["deprecated_at"]), "nl": _first_line(c["nl"]),
+            "claim": {"agent": claim["agent"], "left": int(claim["expires_at"] - now)} if claim else None,
+            "reviews": {"ok": sum(r["verdict"] == "ok" for r in rv),
+                        "flag": sum(r["verdict"] == "flag" for r in rv)},
+            "attempts": n_att,
+            "last": dict(last) if last else None,
+            "proved_at": c["proved_at"], "created_by": c["created_by"], "created_at": c["created_at"],
+            "sketches": sketches,
+        }
+
+    return node(root_id), counts
+
+
+def _agents(cfg: Config, conn, now: float) -> list[dict]:
+    logs = sorted((cfg.state / "logs").glob("agent-*.log"),
+                  key=lambda p: int(re.sub(r"\D", "", p.stem) or 0))
+    pids = []
+    pidfile = cfg.state / "swarm.pids"
+    if pidfile.exists():
+        pids = [int(x) for x in pidfile.read_text().split() if x.strip().isdigit()]
+    alive = {p for p in pids if Path(f"/proc/{p}").exists()}
+    out = []
+    for i, log in enumerate(logs):
+        name = log.stem
+        state, since, detail = "idle", None, ""
+        try:
+            with open(log, "rb") as fh:
+                fh.seek(max(0, os.path.getsize(log) - 20000))
+                tail = fh.read().decode(errors="replace").splitlines()
+        except OSError:
+            tail = []
+        for line in tail:
+            m = STAMP_RE.match(line)
+            if not m:
+                continue
+            ts = datetime.fromisoformat(m.group(1)).timestamp()
+            msg = m.group(2)
+            if msg.startswith("session start"):
+                state, since, detail = "working", ts, ""
+            elif msg.startswith("session end"):
+                state, since, detail = "waiting", ts, msg
+            elif msg.startswith("pausing"):
+                secs = int(re.search(r"pausing (\d+)s", msg).group(1))
+                state, since, detail = "paused", ts + secs, msg.split(": ", 1)[-1]
+            elif "exiting" in msg:
+                state, since, detail = "done", ts, "frontier empty"
+        if state == "paused" and since and since < now:
+            state = "waiting"
+        if pids and i < len(pids) and pids[i] not in alive and state != "done":
+            state = "stopped"
+        claims = [r["name"] for r in conn.execute(
+            "SELECT c.name FROM claims cl JOIN cards c ON c.id=cl.card_id WHERE cl.agent=? AND"
+            " cl.expires_at>?", (name, now))]
+        # credit goes to whoever wrote the proof (author), falling back to the submitter
+        subs = conn.execute("SELECT COUNT(*) AS n, SUM(status IN ('ACCEPTED','SKETCH_ACCEPTED')) AS ok"
+                            " FROM submissions WHERE COALESCE(author, agent)=?", (name,)).fetchone()
+        out.append({"name": name, "state": state, "since": since, "detail": detail,
+                    "claims": claims, "submissions": subs["n"], "accepted": subs["ok"] or 0})
+    return out
+
+
+def _tokens(cfg: Config, conn) -> dict:
+    """Current (or last) run's usage against its cap, plus per-agent and per-problem totals."""
+    from . import usage
+    run = None
+    p = cfg.state / "run.json"
+    if p.exists():
+        try:
+            run = json.loads(p.read_text())
+        except (OSError, json.JSONDecodeError):
+            run = None
+    rid = run["run"] if run else None
+    return {
+        "run": run,
+        "run_used": usage.run_total(conn, rid) if rid else 0,
+        "agents_run": {r["agent"]: r for r in usage.by_agent(conn, rid)} if rid else {},
+        "agents_all": {r["agent"]: r for r in usage.by_agent(conn)},
+        "roots_all": {(r["root"] or ""): r for r in usage.by_root(conn)},
+        "roots_run": {(r["root"] or ""): r for r in usage.by_root(conn, rid)} if rid else {},
+    }
+
+
+def state(cfg: Config) -> dict:
+    now = time.time()
+    conn = _ro(cfg)
+    try:
+        roots = []
+        for r in conn.execute("SELECT id, name, status, created_at FROM cards WHERE is_root=1"
+                              " AND deprecated_at IS NULL ORDER BY (status='Open') DESC, id DESC"):
+            tree, counts = _tree(conn, r["id"], now)
+            roots.append({"id": r["id"], "name": r["name"], "status": r["status"],
+                          "counts": counts, "tree": tree})
+        feed = [dict(p) for p in conn.execute(
+            "SELECT p.id, p.agent, p.body, p.created_at, c.name AS card FROM posts p LEFT JOIN cards c"
+            " ON c.id=p.card_id ORDER BY p.id DESC LIMIT 40")]
+        recent = [dict(s) for s in conn.execute(
+            "SELECT s.id, s.agent, s.author, s.status, s.kind, s.created_at, s.finished_at, c.name AS card"
+            " FROM submissions s JOIN cards c ON c.id=s.card_id ORDER BY s.id DESC LIMIT 25")]
+        return {"now": now, "roots": roots, "agents": _agents(cfg, conn, now),
+                "feed": feed, "submissions": recent, "tokens": _tokens(cfg, conn)}
+    finally:
+        conn.close()
+
+
+def card_detail(cfg: Config, name: str) -> dict | None:
+    conn = _ro(cfg)
+    try:
+        c = conn.execute("SELECT * FROM cards WHERE name=?", (name,)).fetchone()
+        if not c:
+            return None
+        subs = [dict(s) for s in conn.execute(
+            "SELECT id, agent, author, kind, status, substr(message,1,400) AS message, created_at FROM submissions"
+            " WHERE card_id=? ORDER BY id DESC LIMIT 30", (c["id"],))]
+        reviews = [dict(r) for r in conn.execute(
+            "SELECT agent, verdict, comment, created_at FROM reviews WHERE card_id=? ORDER BY id", (c["id"],))]
+        posts = [dict(p) for p in conn.execute(
+            "SELECT agent, body, created_at FROM posts WHERE card_id=? ORDER BY id DESC LIMIT 20", (c["id"],))]
+        parents = [r["name"] for r in conn.execute(
+            "SELECT DISTINCT c.name FROM sub_children sc JOIN submissions s ON s.id=sc.submission_id"
+            " JOIN cards c ON c.id=s.card_id WHERE sc.card_id=? AND s.status IN"
+            " ('ACCEPTED','SKETCH_ACCEPTED')", (c["id"],))]
+        return {"name": c["name"], "status": c["status"], "nl": c["nl"], "source": c["source"],
+                "preamble": c["preamble"], "statement": c["statement"], "created_by": c["created_by"],
+                "deprecated_reason": c["deprecated_reason"], "submissions": subs, "reviews": reviews,
+                "posts": posts, "parents": parents, "module": f"Theorems.Thm_{c['slug']}"}
+    finally:
+        conn.close()
+
+
+def make_handler(cfg: Config):
+    class Handler(BaseHTTPRequestHandler):
+        def _send(self, code: int, body: bytes, ctype: str):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            url = urlparse(self.path)
+            try:
+                if url.path in ("/", "/index.html"):
+                    self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+                elif url.path == "/api/state":
+                    self._send(200, json.dumps(state(cfg)).encode(), "application/json")
+                elif url.path == "/api/card":
+                    name = parse_qs(url.query).get("name", [""])[0]
+                    d = card_detail(cfg, name)
+                    if d is None:
+                        self._send(404, b'{"error":"no such card"}', "application/json")
+                    else:
+                        self._send(200, json.dumps(d).encode(), "application/json")
+                else:
+                    self._send(404, b"not found", "text/plain")
+            except Exception as e:  # keep serving; surface the error to the page
+                self._send(500, json.dumps({"error": str(e)}).encode(), "application/json")
+
+        def log_message(self, *args):
+            pass
+
+    return Handler
+
+
+def serve(cfg: Config, host: str, port: int):
+    srv = ThreadingHTTPServer((host, port), make_handler(cfg))
+    print(f"dashboard on http://{host}:{port}  (read-only; Ctrl-C to stop)", flush=True)
+    srv.serve_forever()

@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proof trees, LeanProofs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" onload="window.dispatchEvent(new Event('katex-ready'))"></script>
+<style>
+  :root {
+    --paper: #EEF1F4;
+    --sheet: #FFFFFF;
+    --ink: #1C2632;
+    --ink-2: #4A5664;
+    --ink-3: #7D8894;
+    --rule: #D5DBE1;
+    --proved: #2E7A57;
+    --open: #A86A12;
+    --work: #2F4FBF;
+    --false: #A83232;
+    --hover: #F5F7F9;
+    --sans: "IBM Plex Sans", system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, monospace;
+    --math: "STIX Two Text", "STIX Two Math", Georgia, serif;
+    --rail: 44px;
+    --side: 272px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink); }
+  body { font: 15px/1.5 var(--sans); }
+  :focus-visible { outline: 2px solid var(--work); outline-offset: -2px; }
+
+  /* shell: sidebar | main, filling the viewport; sections share single 1px rules */
+  .shell { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); height: 100vh; overflow: hidden; }
+  .shell.collapsed { grid-template-columns: var(--rail) minmax(0, 1fr); }
+
+  /* problem sidebar */
+  .side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--rule); background: var(--paper); }
+  .side-head { display: flex; align-items: center; gap: 4px; height: 44px; flex: none; border-bottom: 1px solid var(--rule); }
+  .side-head h2 { font: 600 13px var(--sans); color: var(--ink-2); margin: 0; white-space: nowrap; }
+  .toggle { appearance: none; flex: none; width: 43px; height: 43px; border: none; background: none; color: var(--ink-2);
+    cursor: pointer; display: grid; place-items: center; padding: 0; }
+  .toggle:hover { background: var(--hover); color: var(--ink); }
+  .toggle svg { width: 16px; height: 16px; }
+  .ready .toggle svg { transition: transform .15s; }
+  .collapsed .toggle svg { transform: scaleX(-1); }
+  .roots { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+  .root-tab { appearance: none; display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 0 10px; width: 100%;
+    border: none; border-bottom: 1px solid var(--rule); border-left: 3px solid transparent; background: none;
+    padding: 11px 14px 13px 13px; cursor: pointer; text-align: left; font: inherit; color: var(--ink-2); }
+  .root-tab:hover { background: var(--hover); }
+  .root-tab[aria-selected="true"] { background: var(--sheet); border-left-color: var(--ink); color: var(--ink); }
+  .root-tab > .mark { margin: 4px 0 0; }
+  .root-tab .rbody { min-width: 0; }
+  .root-tab .rname { font: 500 13.5px/1.3 var(--mono); display: block; overflow-wrap: anywhere; }
+  .root-tab .rmeta { display: block; font-size: 12.5px; color: var(--ink-3); }
+  .root-tab .rtok { display: block; font-size: 12px; color: var(--ink-3); }
+  .bar { display: flex; height: 4px; border-radius: 2px; overflow: hidden; background: var(--rule); margin-top: 8px; }
+  .bar span { display: block; height: 100%; }
+  .collapsed .side-head h2, .collapsed .root-tab .rbody { display: none; }
+  .collapsed .root-tab { grid-template-columns: 1fr; padding: 12px 0; border-left: none; justify-items: center; }
+  .collapsed .root-tab > .mark { margin: 0; }
+  .collapsed .root-tab[aria-selected="true"] { background: var(--sheet); box-shadow: inset 3px 0 0 var(--ink); }
+
+  /* main column */
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .conn { flex: none; background: var(--false); color: #fff; font-size: 13px; padding: 5px 16px; }
+  .conn[hidden] { display: none; }
+
+  /* agents section */
+  .agents-sec { flex: none; max-height: 36vh; overflow-y: auto; background: var(--sheet); border-bottom: 1px solid var(--rule); }
+  .agents-head { display: flex; align-items: center; gap: 6px 16px; flex-wrap: wrap; min-height: 44px; padding: 8px 16px;
+    border-bottom: 1px solid var(--rule); }
+  .agents-head h2 { font: 600 13px var(--sans); color: var(--ink-2); margin: 0; }
+  .agents-head .count { font-size: 13px; color: var(--ink-3); }
+  .usage { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--ink-2); }
+  .usage .meter { width: 160px; height: 6px; border-radius: 3px; background: var(--rule); overflow: hidden; flex: none; }
+  .usage .meter span { display: block; height: 100%; background: var(--work); }
+  .usage.near .meter span { background: var(--open); }
+  .usage.over .meter span { background: var(--false); }
+  .agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
+  .agents > .empty { grid-column: 1 / -1; }
+  /* each cell draws only its right and bottom rule; the grid clips the outer edge so rules never double */
+  .agents { margin: 0 -1px -1px 0; }
+  .agents-wrap { overflow: hidden; }
+  .agents-wrap:has(> .agents:empty) { display: none; }
+  .agents-sec:has(.agents:empty) .agents-head { border-bottom: none; }
+  .agent { padding: 8px 16px 9px; font-size: 13px; border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
+    min-width: 0; }
+  .agent .l1 { display: flex; gap: 8px; align-items: baseline; }
+  .agent .l2 { display: flex; gap: 4px 12px; flex-wrap: wrap; color: var(--ink-3); font-size: 12.5px; }
+  .agent b { font: 500 13px var(--mono); }
+  .agent .st { color: var(--ink-3); }
+  .agent.working .st { color: var(--work); }
+  .agent.paused .st, .agent.stopped .st { color: var(--false); }
+  .agent.done .st { color: var(--proved); }
+  .agent .on { font-family: var(--mono); color: var(--ink-2); overflow-wrap: anywhere; }
+  .agent .tok { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+  /* work area: tree | (detail over feed) */
+  .work { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(320px, 1fr);
+    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); background: var(--sheet); }
+  .tree-sec { grid-row: 1 / 3; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--rule); }
+  .detail { min-height: 0; overflow-y: auto; padding: 16px 20px; border-bottom: 1px solid var(--rule); }
+  .feed { min-height: 0; overflow-y: auto; padding: 12px 20px; }
+
+  /* the tree */
+  .tree { flex: 1; min-height: 0; overflow: auto; padding: 14px 8px 22px 14px; }
+  .tree ul { list-style: none; margin: 0; padding: 0; }
+  .tree ul ul { margin-left: 15px; padding-left: 20px; border-left: 1px solid var(--rule); }
+  .tree li { position: relative; }
+  .tree ul ul > li::before { content: ""; position: absolute; left: -20px; top: 19px; width: 16px;
+    border-top: 1px solid var(--rule); }
+  .node { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 0 8px; padding: 7px 10px 7px 4px;
+    border-radius: 6px; cursor: pointer; border: 1px solid transparent; width: 100%; text-align: left;
+    background: none; font: inherit; color: inherit; }
+  .node:hover { background: var(--hover); }
+  .node[aria-current="true"] { border-color: var(--rule); background: var(--hover); }
+  .mark { width: 12px; height: 12px; margin: 4px auto 0; border: 1.5px solid currentColor; border-radius: 2px; }
+  .mark.Proved { color: var(--proved); background: currentColor; }
+  .mark.Open { color: var(--open); }
+  .mark.claimed { color: var(--work); background: linear-gradient(90deg, currentColor 50%, transparent 50%); }
+  .mark.Disproved, .mark.Conflict { color: var(--false);
+    background: linear-gradient(135deg, transparent 44%, currentColor 44%, currentColor 56%, transparent 56%); }
+  .nm { font: 500 13.5px/1.35 var(--mono); overflow-wrap: anywhere; }
+  .Proved > .node .nm { color: var(--ink-2); }
+  .tags { display: inline-flex; gap: 10px; margin-left: 10px; font: 12.5px var(--sans); color: var(--ink-3); }
+  .tags .who { color: var(--work); }
+  .tags .flag { color: var(--false); }
+  .nl { grid-column: 2; color: var(--ink-2); font: 14.5px/1.45 var(--math); margin-top: 1px;
+    max-width: 78ch; overflow: hidden; text-overflow: ellipsis; display: -webkit-box;
+    -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .via { font-size: 12px; color: var(--ink-3); margin: 4px 0 2px; }
+  .via.dead { color: var(--false); text-decoration: line-through; }
+  .ref { font: 13px var(--mono); color: var(--ink-3); padding: 6px 4px 6px 34px; }
+  .ref button { all: unset; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+  .changed > .node { animation: flash 2.4s ease-out 1; }
+  @keyframes flash { from { background: #E1E8FB; } to { background: transparent; } }
+  @media (prefers-reduced-motion: reduce) {
+    .changed > .node { animation: none; }
+    .toggle svg { transition: none; }
+  }
+
+  .legend { flex: none; display: flex; gap: 6px 18px; flex-wrap: wrap; padding: 9px 16px 10px; border-top: 1px solid var(--rule);
+    color: var(--ink-3); font-size: 12.5px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend .mark { margin: 0; display: inline-block; }
+
+  /* detail panel */
+  .detail h2 { font: 500 15px/1.35 var(--mono); margin: 0 0 4px; overflow-wrap: anywhere; }
+  .detail .sub { color: var(--ink-3); font-size: 13px; margin-bottom: 12px; }
+  .detail .stmt-nl { font: 15.5px/1.55 var(--math); max-width: 70ch; }
+  .detail .stmt-nl p { margin: 0 0 10px; }
+  pre { font: 12.5px/1.5 var(--mono); background: var(--hover); border: 1px solid var(--rule); border-radius: 6px;
+    padding: 10px 12px; overflow-x: auto; white-space: pre-wrap; margin: 10px 0; }
+  h3 { font: 600 13px var(--sans); color: var(--ink-2); margin: 16px 0 6px; }
+  .rows { margin: 0; padding: 0; list-style: none; font-size: 13px; }
+  .rows li { padding: 5px 0; border-top: 1px solid #EDF0F3; display: grid; grid-template-columns: auto 1fr; gap: 10px; }
+  .rows .k { font-family: var(--mono); color: var(--ink-2); white-space: nowrap; }
+  .rows .v { color: var(--ink-2); overflow-wrap: anywhere; }
+  .rows .by { color: var(--ink-3); }
+  .ok { color: var(--proved); } .bad { color: var(--false); } .mid { color: var(--open); }
+  .feed h3 { margin-top: 2px; }
+  .empty { color: var(--ink-3); font-size: 14px; padding: 16px; }
+
+  /* narrow: rail by default, sections stack and the main column scrolls */
+  @media (max-width: 900px) {
+    .main { overflow-y: auto; }
+    .agents-sec { max-height: none; overflow: visible; }
+    .work { flex: none; display: block; }
+    .tree-sec { border-right: none; border-bottom: 1px solid var(--rule); }
+    .tree { overflow-x: auto; }
+    .detail { overflow: visible; }
+    .feed { max-height: 70vh; }
+    .usage { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="shell" id="shell">
+  <nav class="side" aria-label="Problems">
+    <div class="side-head">
+      <button class="toggle" id="sideToggle" type="button" aria-controls="roots" aria-expanded="true" aria-label="Collapse problem list">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>
+      </button>
+      <h2>Problems</h2>
+    </div>
+    <div class="roots" role="tablist" aria-orientation="vertical" id="roots"></div>
+  </nav>
+  <div class="main">
+    <div class="conn" id="conn" role="alert" hidden></div>
+    <section class="agents-sec" aria-labelledby="agents-h">
+      <div class="agents-head">
+        <h2 id="agents-h">Agents</h2><span class="count" id="agent-count"></span>
+        <span class="usage" id="usage"></span>
+      </div>
+      <div class="agents-wrap"><div class="agents" id="agents"></div></div>
+    </section>
+    <div class="work">
+      <section class="tree-sec" aria-label="Decomposition tree">
+        <div class="tree" id="tree"><p class="empty">Loading the card graph…</p></div>
+        <div class="legend">
+          <span><i class="mark Proved"></i>proved</span>
+          <span><i class="mark claimed"></i>being worked on</span>
+          <span><i class="mark Open"></i>open goal</span>
+          <span><i class="mark Disproved"></i>disproved</span>
+          <span>Indented cards are the lemmas a sketch reduced their parent to.</span>
+        </div>
+      </section>
+      <section class="detail" id="detail" aria-live="polite">
+        <p class="empty" style="padding:0">Select a card to see its statement, reviews and attempts.</p>
+      </section>
+      <section class="feed" aria-label="Activity">
+        <h3>Activity</h3>
+        <ul class="rows" id="feed"></ul>
+      </section>
+    </div>
+  </div>
+</div>
+<script>
+const POLL_MS = 4000;
+let data = null, selectedRoot = null, selectedCard = null, prevSig = new Map(), firstPaint = true;
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ago = t => { if (!t) return ""; const s = Math.max(0, Date.now()/1000 - t);
+  return s < 60 ? `${Math.round(s)}s ago` : s < 3600 ? `${Math.round(s/60)} min ago` : `${(s/3600).toFixed(1)} h ago`; };
+const until = t => { const s = Math.max(0, t - Date.now()/1000);
+  return s < 3600 ? `${Math.ceil(s/60)} min` : `${(s/3600).toFixed(1)} h`; };
+const math = el => { if (window.renderMathInElement) renderMathInElement(el, {
+  delimiters: [{left: "$$", right: "$$", display: true}, {left: "$", right: "$", display: false}], throwOnError: false }); };
+const fmtTok = n => { n = Number(n || 0); const f = (x, u) => x.toFixed(1).replace(/\.0$/, "") + u;
+  return n >= 1e9 ? f(n/1e9, "B") : n >= 1e6 ? f(n/1e6, "M") : n >= 1e3 ? f(n/1e3, "k") : String(Math.round(n)); };
+const markClass = n => n.status === "Open" && n.claim ? "claimed" : n.status;
+const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\w)/g, "$1<em>$2</em>");
+const plain = s => md(s).replace(/<\/?strong>/g, "");
+// A submission may carry `author` (who wrote the proof) besides `agent` (who submitted it).
+const byline = s => s && s.author && s.author !== s.agent
+  ? `<span class="by">written by ${esc(s.author)}, submitted by ${esc(s.agent)}</span>` : "";
+
+/* sidebar collapse: persisted in localStorage; narrow screens start as a rail */
+const SIDE_KEY = "cardgraph.sidebarCollapsed";
+const narrow = () => window.matchMedia("(max-width: 900px)").matches;
+function setCollapsed(c, persist) {
+  document.getElementById("shell").classList.toggle("collapsed", c);
+  const b = document.getElementById("sideToggle");
+  b.setAttribute("aria-expanded", String(!c));
+  b.setAttribute("aria-label", c ? "Expand problem list" : "Collapse problem list");
+  b.title = c ? "Show problems" : "Hide problems";
+  if (persist) try { localStorage.setItem(SIDE_KEY, c ? "1" : "0"); } catch (e) {}
+}
+(() => { let stored = null; try { stored = localStorage.getItem(SIDE_KEY); } catch (e) {}
+  setCollapsed(narrow() ? true : stored === "1", false);
+  requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById("shell").classList.add("ready"))); })();
+document.getElementById("sideToggle").addEventListener("click", () =>
+  setCollapsed(!document.getElementById("shell").classList.contains("collapsed"), true));
+
+function sig(n) { return [n.status, n.claim && n.claim.agent, n.attempts, n.reviews.ok, n.reviews.flag,
+  n.sketches.length].join("|"); }
+
+function nodeHTML(n, byId) {
+  if (n.ref) {
+    const t = byId.get(n.ref);
+    return `<li><div class="ref">↑ <button data-card="${esc(t ? t.name : "")}">${esc(t ? t.name : "card " + n.ref)}</button> (shown above)</div></li>`;
+  }
+  const s = sig(n), changed = !firstPaint && prevSig.has(n.id) && prevSig.get(n.id) !== s || (!firstPaint && !prevSig.has(n.id));
+  prevSig.set(n.id, s);
+  const cls = [n.status, n.claim && n.status === "Open" ? "claimed" : "", changed ? "changed" : ""].join(" ");
+  const tags = [];
+  if (n.claim && n.status === "Open") tags.push(`<span class="who">${esc(n.claim.agent)}</span>`);
+  if (n.status === "Proved" && n.proved_at) tags.push(`proved ${ago(n.proved_at)}`);
+  if (n.status === "Open" && n.attempts) tags.push(`${n.attempts} attempt${n.attempts > 1 ? "s" : ""}`);
+  if (n.reviews.flag) tags.push(`<span class="flag">flagged ×${n.reviews.flag}</span>`);
+  else if (n.status === "Open" && !n.reviews.ok) tags.push("unreviewed");
+  if (n.deprecated) tags.push(`<span class="flag">deprecated</span>`);
+  let kids = "";
+  const live = n.sketches.filter(s => !s.dead), dead = n.sketches.filter(s => s.dead);
+  for (const sk of [...live, ...dead]) {
+    const label = n.sketches.length > 1 || sk.dead
+      ? `<li><div class="via${sk.dead ? " dead" : ""}">via sketch #${sk.id} by ${esc(sk.agent)}${sk.dead ? ", dead: a child is false" : ""}</div></li>` : "";
+    kids += label + sk.children.map(c => nodeHTML(c, byId)).join("");
+  }
+  return `<li class="${cls}">
+    <button class="node" data-card="${esc(n.name)}" ${selectedCard === n.name ? 'aria-current="true"' : ""}>
+      <span class="mark ${markClass(n)}" role="img" aria-label="${esc(n.claim && n.status === "Open" ? "in progress" : n.status)}"></span>
+      <span><span class="nm">${esc(n.name)}</span><span class="tags">${tags.join("")}</span></span>
+      <span class="nl">${plain(n.nl)}</span>
+    </button>
+    ${kids ? `<ul>${kids}</ul>` : ""}
+  </li>`;
+}
+
+function collect(n, map) { if (n.ref) return; map.set(n.id, n); n.sketches.forEach(s => s.children.forEach(c => collect(c, map))); }
+
+function renderRoots() {
+  const el = document.getElementById("roots");
+  if (!data.roots.length) { el.innerHTML = `<p class="empty" style="font-size:13px">No problems yet.</p>`; return; }
+  el.innerHTML = data.roots.map(r => {
+    const c = r.counts, w = k => (100 * (c[k] || 0) / Math.max(1, c.total)).toFixed(1);
+    const open = c.Open - c.claimed;
+    const meta = r.status === "Proved" ? `proved, ${c.total} card${c.total > 1 ? "s" : ""}`
+      : `${c.Proved} of ${c.total} proved${c.claimed ? `, ${c.claimed} in progress` : ""}`;
+    const mk = r.status === "Open" && c.claimed ? "claimed" : r.status;
+    const t = data.tokens.roots_all[r.name];
+    return `<button class="root-tab" role="tab" aria-selected="${r.name === selectedRoot}" data-root="${esc(r.name)}" title="${esc(r.name)}: ${esc(meta)}">
+      <span class="mark ${esc(mk)}" role="img" aria-label="${esc(mk === "claimed" ? "in progress" : r.status)}"></span>
+      <span class="rbody"><span class="rname">${esc(r.name)}</span><span class="rmeta">${meta}</span>
+      <span class="rtok">${t ? `${fmtTok(t.tokens)} tokens` : "no tokens recorded"}</span>
+      <span class="bar"><span style="width:${w("Proved")}%;background:var(--proved)"></span><span style="width:${w("claimed")}%;background:var(--work)"></span><span style="width:${(100*open/Math.max(1,c.total)).toFixed(1)}%;background:var(--open)"></span><span style="width:${w("Disproved")}%;background:var(--false)"></span></span></span>
+    </button>`; }).join("");
+}
+
+function renderAgents() {
+  const el = document.getElementById("agents"), cnt = document.getElementById("agent-count");
+  if (!data.agents.length) { cnt.textContent = "";
+    el.innerHTML = `<p class="empty">No agents have run yet. Start some with scripts/swarm.sh N.</p>`; return; }
+  const working = data.agents.filter(a => a.state === "working").length;
+  cnt.textContent = `${working} of ${data.agents.length} in a session`;
+  el.innerHTML = data.agents.map(a => {
+    let st = { working: "in a session", waiting: "waiting for an open card", paused: `paused for ${until(a.since)}`,
+      done: "finished", stopped: "stopped", idle: "idle" }[a.state] || a.state;
+    if (a.state === "working" && a.since) st += ` (${ago(a.since).replace(" ago", "")})`;
+    const on = a.claims.length ? `<span class="on">${esc(a.claims.join(", "))}</span>` : "";
+    const tr = data.tokens.agents_run[a.name], ta = data.tokens.agents_all[a.name];
+    const tok = tr ? `${fmtTok(tr.tokens)} tokens this run` : ta ? `${fmtTok(ta.tokens)} tokens in earlier runs` : "";
+    return `<div class="agent ${esc(a.state)}" title="${esc(a.detail)}">
+      <div class="l1"><b>${esc(a.name)}</b><span class="st">${st}</span></div>
+      <div class="l2">${on}<span>${a.accepted}/${a.submissions} accepted</span>${tok ? `<span class="tok">${tok}</span>` : ""}</div>
+    </div>`;
+  }).join("");
+}
+
+function renderUsage() {
+  const el = document.getElementById("usage"), t = data.tokens, run = t.run;
+  if (!run) { el.innerHTML = ""; return; }
+  const cap = run.token_cap, used = t.run_used, frac = cap ? used / cap : 0;
+  const status = run.ended ? `ended (${esc(run.end_reason || "finished")})` : `deadline ${new Date(run.deadline * 1000).toLocaleString()}`;
+  el.className = "usage" + (frac >= 1 ? " over" : frac >= 0.8 ? " near" : "");
+  const loose = t.roots_run[""];
+  el.title = loose ? `${fmtTok(loose.tokens)} of this run's tokens went to sessions that touched no problem (e.g. only reviewing or waiting).` : "";
+  el.innerHTML = cap
+    ? `<span>Run ${esc(run.run)}: ${fmtTok(used)} of ${fmtTok(cap)} tokens, ${status}</span><span class="meter" role="img" aria-label="${Math.round(100 * frac)}% of the token cap"><span style="width:${Math.min(100, 100 * frac).toFixed(1)}%"></span></span>`
+    : `<span>Run ${esc(run.run)}: ${fmtTok(used)} tokens, no cap, ${status}</span>`;
+}
+
+function renderTree() {
+  const el = document.getElementById("tree");
+  const root = data.roots.find(r => r.name === selectedRoot);
+  if (!root) { el.innerHTML = `<p class="empty">No root cards yet. Publish one with <code>./cg add-card … --root</code>.</p>`; return; }
+  const byId = new Map(); collect(root.tree, byId);
+  el.innerHTML = `<ul>${nodeHTML(root.tree, byId)}</ul>`;
+  math(el);
+}
+
+function renderFeed() {
+  const items = [
+    ...data.submissions.map(s => ({ t: s.finished_at || s.created_at, k: s.agent,
+      v: `<span class="${/ACCEPTED/.test(s.status) ? "ok" : s.status === "PENDING" ? "mid" : "bad"}">${esc(s.status.replace("_", " ").toLowerCase())}</span> ${esc(s.kind)} of <span style="font-family:var(--mono)">${esc(s.card)}</span>${byline(s) ? `, ${byline(s)}` : ""}` })),
+    ...data.feed.map(p => ({ t: p.created_at, k: p.agent, v: esc(p.body.length > 220 ? p.body.slice(0, 220) + "…" : p.body) })),
+  ].sort((a, b) => b.t - a.t).slice(0, 40);
+  document.getElementById("feed").innerHTML = items.map(i =>
+    `<li><span class="k">${esc(i.k)}</span><span class="v">${i.v} <span style="color:var(--ink-3)">${ago(i.t)}</span></span></li>`).join("");
+}
+
+async function renderDetail() {
+  const el = document.getElementById("detail");
+  if (!selectedCard) return;
+  const r = await fetch(`/api/card?name=${encodeURIComponent(selectedCard)}`);
+  if (!r.ok) { el.innerHTML = `<p class="empty" style="padding:0">Card ${esc(selectedCard)} was not found.</p>`; return; }
+  const d = await r.json();
+  const nl = d.nl.split(/\n\s*\n/).map(p => `<p>${md(p)}</p>`).join("");
+  el.innerHTML = `
+    <h2>${esc(d.name)}</h2>
+    <div class="sub">${esc(d.status)}, published by ${esc(d.created_by)}${d.parents.length ? `. Lemma for ${esc(d.parents.join(", "))}` : ""}</div>
+    <div class="stmt-nl">${nl}</div>
+    <pre>${esc(d.statement)}</pre>
+    ${d.source ? `<div class="sub">Source: ${esc(d.source)}</div>` : ""}
+    <h3>Reviews</h3>
+    ${d.reviews.length ? `<ul class="rows">${d.reviews.map(v => `<li><span class="k ${v.verdict === "ok" ? "ok" : "bad"}">${esc(v.verdict)} ${esc(v.agent)}</span><span class="v">${esc(v.comment)}</span></li>`).join("")}</ul>` : `<p class="sub">Nobody has checked this statement yet.</p>`}
+    <h3>Attempts</h3>
+    ${d.submissions.length ? `<ul class="rows">${d.submissions.map(s => `<li><span class="k">#${s.id} ${esc(s.agent)}</span><span class="v"><span class="${/ACCEPTED/.test(s.status) ? "ok" : s.status === "PENDING" ? "mid" : "bad"}">${esc(s.status)}</span> ${esc(s.kind)}, ${ago(s.created_at)}${byline(s) ? `<br>${byline(s)}` : ""}${s.message && !/ACCEPTED/.test(s.status) ? `<br>${esc(s.message.slice(0, 220))}` : ""}</span></li>`).join("")}</ul>` : `<p class="sub">No attempts yet.</p>`}`;
+  math(el);
+}
+
+async function poll() {
+  const conn = document.getElementById("conn");
+  try {
+    const r = await fetch("/api/state");
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+    data = await r.json();
+    if (!selectedRoot || !data.roots.some(x => x.name === selectedRoot)) selectedRoot = data.roots[0] && data.roots[0].name;
+    renderRoots(); renderAgents(); renderUsage(); renderTree(); renderFeed();
+    if (selectedCard) renderDetail();
+    firstPaint = false;
+    conn.hidden = true; conn.textContent = "";
+  } catch (e) {
+    conn.textContent = `Can't reach the card graph (${e.message}). Retrying every ${POLL_MS / 1000}s.`; conn.hidden = false;
+  }
+}
+
+document.addEventListener("click", e => {
+  const tab = e.target.closest("[data-root]");
+  if (tab) { selectedRoot = tab.dataset.root; selectedCard = selectedRoot; firstPaint = true; prevSig.clear();
+    renderRoots(); renderTree(); firstPaint = false; renderDetail(); return; }
+  const card = e.target.closest("[data-card]");
+  if (card && card.dataset.card) { selectedCard = card.dataset.card; renderTree(); renderDetail(); }
+});
+// Math is typeset by KaTeX from a CDN. If it arrives after the first paint, typeset what is on screen;
+// if the CDN is unreachable the page still works and shows the raw LaTeX.
+window.addEventListener("katex-ready", () => { math(document.getElementById("tree")); math(document.getElementById("detail")); });
+poll(); setInterval(poll, POLL_MS);
+</script>
+</body>
+</html>

@@ -1,0 +1,38 @@
+# LeanProofs
+
+A local swarm of headless Claude Code agents that proves theorems in Lean 4. Lean is the only judge. The setup copies Anthropic's formalization of Fermat's Last Theorem ([anthropics/fermats-last-theorem](https://github.com/anthropics/fermats-last-theorem)) and the [Prove2Me](https://github.com/prove2me/prove2me_workspace) card model:
+
+- **Cards:** shared state is a DAG of immutable theorem-statement *cards* in SQLite (`.cg/cards.db`).
+- **The `cg` CLI:** agents work only through it: claim a card, prove it, disprove it, or reduce it to new lemma cards (a *sketch*).
+- **Verification:** every submission is compiled against Mathlib and checked for an exact type match and for the axioms it uses. A card becomes Proved when one of its accepted proofs has all its lemmas proved.
+- **End-to-end check:** a Proved root is only a claim until `cg assemble ROOT --build` rebuilds the whole tree as one Lean project. That build fails unless the root rests on exactly `propext`, `Classical.choice` and `Quot.sound`.
+
+## Results
+
+Each folder in `proofs/` is a standalone Lean project that passed that check:
+
+| Root | What it proves |
+|---|---|
+| `Imo1988Q6.main` | IMO 1988 Problem 6 |
+| `Imo2001Q6.main` | IMO 2001 Problem 6 |
+| `SylvesterGallai.main` | Sylvester–Gallai theorem (coordinates in ℝ²) |
+| `Legendre.three_squares` | Legendre's three-square theorem, via Ankeny's proof (7 cards) |
+| `MSTLB.nondet_lower_bound` | #non-bridge edges ≤ 2·#comparisons for any comparison certificate of an MST |
+
+To rebuild one, inside its folder: `lake exe cache get && lake build`. Lean 4.33.1, with Mathlib pinned in `lake-manifest.json`. `PROOF-TREE.md` lists the cards and `MANIFEST.json` the submissions.
+
+## Using it
+
+Requires Python 3.10+, [elan](https://github.com/leanprover/elan) and the `claude` CLI.
+
+```sh
+./cg init                                   # database + Lean mirror with prebuilt Mathlib
+./cg add-card --name Foo.main --statement-file s.lean --preamble-file p.lean \
+    --nl-file nl.md --source "..." --root --refs problems/foo/refs
+scripts/swarm.sh 4                          # 4 agents, detached; 7-day deadline, 200M-token cap
+./cg dashboard                              # live view on 127.0.0.1:9000
+./cg assemble Foo.main --build              # end-to-end check once the root is Proved
+python3 -m pytest                           # tests
+```
+
+`problems/` holds each root's statement, plain-language text and optional reference material. `agents/SOLVER.md` is the agents' playbook. `CLAUDE.md` documents the architecture.

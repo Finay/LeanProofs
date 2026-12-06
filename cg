@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Card-graph CLI. Works from any directory inside the project.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PATH="$HOME/.elan/bin:$PATH"
+exec env PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" python3 -m cardgraph.cli "$@"

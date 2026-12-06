@@ -1,0 +1,10 @@
+{
+  "root": "SylvesterGallai.main",
+  "cards": {
+    "SylvesterGallai.main": {
+      "submission": 3,
+      "agent": "agent-1",
+      "children": []
+    }
+  }
+}

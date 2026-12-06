@@ -1,0 +1,49 @@
+{
+  "root": "Legendre.three_squares",
+  "cards": {
+    "Legendre.three_squares": {
+      "submission": 4,
+      "agent": "agent-1",
+      "children": [
+        "Legendre.three_squares_necessary",
+        "Legendre.three_squares_squarefree"
+      ]
+    },
+    "Legendre.three_squares_squarefree": {
+      "submission": 6,
+      "agent": "agent-4",
+      "children": [
+        "Legendre.ankeny_aux",
+        "Legendre.ankeny_lattice",
+        "Legendre.ankeny_two_squares"
+      ]
+    },
+    "Legendre.ankeny_two_squares": {
+      "submission": 7,
+      "agent": "agent-4",
+      "children": []
+    },
+    "Legendre.ankeny_lattice": {
+      "submission": 8,
+      "agent": "agent-2",
+      "children": [
+        "Legendre.minkowski_ternary"
+      ]
+    },
+    "Legendre.minkowski_ternary": {
+      "submission": 10,
+      "agent": "agent-2",
+      "children": []
+    },
+    "Legendre.ankeny_aux": {
+      "submission": 9,
+      "agent": "agent-3",
+      "children": []
+    },
+    "Legendre.three_squares_necessary": {
+      "submission": 5,
+      "agent": "agent-1",
+      "children": []
+    }
+  }
+}

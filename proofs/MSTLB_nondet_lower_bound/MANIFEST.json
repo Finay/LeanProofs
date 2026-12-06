@@ -1,0 +1,10 @@
+{
+  "root": "MSTLB.nondet_lower_bound",
+  "cards": {
+    "MSTLB.nondet_lower_bound": {
+      "submission": 13,
+      "agent": "agent-1",
+      "children": []
+    }
+  }
+}

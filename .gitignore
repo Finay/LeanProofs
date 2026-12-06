@@ -1,0 +1,7 @@
+.cg/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# build output of exported proof projects
+proofs/*/.lake/
