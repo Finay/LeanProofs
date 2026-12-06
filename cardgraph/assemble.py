@@ -17,6 +17,7 @@ Layout produced (mirrors anthropics/fermats-last-theorem):
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -59,7 +60,23 @@ def thm_module(card, preamble_extra: list[str]) -> str:
     return text.insert_imports(src, preamble_extra)
 
 
-def assemble(g: Graph, cfg: Config, root_name: str, out: Path) -> dict:
+SOLUTION_DECL_RE = re.compile(r"(\btheorem\s+)solution\b")
+
+
+def solution_module(source: str, slug: str, wrap: bool = False) -> str:
+    """The accepted submission as an assembled module. Only `theorem solution` is renamed to
+    the unique `CGSol.S_<slug>.solution`; every other line stays exactly as verified, because
+    wrapping a file in a namespace changes how its own `namespace`/`open` lines resolve. Files
+    whose helper names clash with another file's are wrapped (`wrap`) as a fallback."""
+    if wrap:
+        return text.wrap_in_namespace(source, f"CGSol.S_{slug}")
+    out, n = SOLUTION_DECL_RE.subn(rf"\1CGSol.S_{slug}.solution", source, count=1)
+    if n != 1:
+        raise GraphError(f"submission for {slug} has no top-level `theorem solution`")
+    return out
+
+
+def assemble(g: Graph, cfg: Config, root_name: str, out: Path, wrap: set[str] = frozenset()) -> dict:
     chosen = choose_proofs(g, root_name)
     root = g.card(root_name)
     if out.exists():
@@ -84,7 +101,7 @@ def assemble(g: Graph, cfg: Config, root_name: str, out: Path) -> dict:
         (out / "Theorems" / f"Thm_{slug}.lean").write_text(
             thm_module(card, ["CG.Util", f"Solutions.S_{slug}"]))
         (out / "Solutions" / f"S_{slug}.lean").write_text(
-            text.wrap_in_namespace(sub["source"], f"CGSol.S_{slug}"))
+            solution_module(sub["source"], slug, wrap=slug in wrap))
         manifest["cards"][card["name"]] = {
             "submission": sub["id"], "agent": sub["agent"],
             "children": [k["name"] for k in sk["children"]]}
@@ -138,7 +155,31 @@ def _reuse_mirror_packages(cfg: Config, out: Path) -> bool:
     return True
 
 
+DUPLICATE_RE = re.compile(r"Solutions/S_([A-Za-z0-9_']+)\.lean:\d+:\d+: error: .*(already been declared|already declared)")
+
+
+def assemble_and_build(g: Graph, cfg: Config, root_name: str, out: Path, log=print) -> bool:
+    """Assemble and build; if helper names clash between solution files, wrap just those
+    files in a namespace and retry (a few times)."""
+    wrap: set[str] = set()
+    for attempt in range(4):
+        assemble(g, cfg, root_name, out, wrap=wrap)
+        ok, output = _build(cfg, out, log)
+        if ok:
+            return True
+        clashing = {slug for slug, _ in DUPLICATE_RE.findall(output)} - wrap
+        if not clashing:
+            return False
+        log(f"name clash in {sorted(clashing)}; retrying with those files wrapped in a namespace")
+        wrap |= clashing
+    return False
+
+
 def build_assembled(cfg: Config, out: Path, log=print) -> bool:
+    return _build(cfg, out, log)[0]
+
+
+def _build(cfg: Config, out: Path, log=print) -> tuple[bool, str]:
     runner = LakeRunner(out, timeout_s=max(cfg.timeout_s, 6 * 3600))
     steps = [("build",)]
     if cfg.mathlib_rev and not _reuse_mirror_packages(cfg, out):
@@ -148,8 +189,8 @@ def build_assembled(cfg: Config, out: Path, log=print) -> bool:
         ok, output = runner.raw(*step)
         if not ok:
             log(output[-6000:])
-            return False
+            return False, output
     # #cg_assert_axioms raises an error on any extra axiom (sorryAx included),
     # so a successful build is the pass condition.
     log(output[-3000:])
-    return True
+    return True, output

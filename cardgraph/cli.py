@@ -584,7 +584,8 @@ def cmd_assemble(args):
     m = assemble(g, cfg, args.card, out)
     print(f"assembled {len(m['cards'])} cards into {out}")
     if args.build:
-        ok = build_assembled(cfg, out)
+        from .assemble import assemble_and_build
+        ok = assemble_and_build(g, cfg, args.card, out)
         print("END-TO-END CHECK PASSED" if ok else "END-TO-END CHECK FAILED")
         return 0 if ok else 1
     print(f"next: cg assemble {args.card} --build   (or: cd {out} && lake build)")

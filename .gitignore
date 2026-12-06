@@ -5,3 +5,6 @@ __pycache__/
 
 # build output of exported proof projects
 proofs/*/.lake/
+
+# third-party papers kept locally as agent reference material; not ours to redistribute
+problems/*/refs/paper.txt

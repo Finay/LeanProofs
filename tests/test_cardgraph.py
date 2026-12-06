@@ -331,7 +331,9 @@ def test_assemble_layout(env, tmp_path):
     assert "cg_exact_reverting @_root_.CGSol.S_R.solution" in thm
     assert "sorry" not in thm
     sol = (out / "Solutions" / "S_R.lean").read_text()
-    assert sol.startswith("import Theorems.Thm_L_a") and "namespace CGSol.S_R" in sol
+    # only `solution` is renamed; the rest of the verified file is untouched (no namespace wrap)
+    assert sol.startswith("import Theorems.Thm_L_a") and "theorem CGSol.S_R.solution" in sol
+    assert "namespace CGSol" not in sol and "open Foo in" in sol
     assert "#cg_assert_axioms R" in (out / "FinalCheck.lean").read_text()
     assert "default_target" in (out / "lakefile.lean").read_text()
     assert not (out / "Theorems" / "Thm_Unused.lean").exists()
@@ -534,3 +536,13 @@ def test_unneeded_cards_cannot_be_claimed(env):
     with pytest.raises(GraphError, match="not needed by any open root"):
         g.claim("L.a", "a2", 600)
     g.claim("L.a", "human", 600, force=True)                    # humans can still force it
+
+
+def test_solution_module_keeps_verified_text():
+    """Assembly must not change how a proof's own namespace/open lines resolve: wrapping a
+    file in `namespace CGSol.S_x` made `open MSTUB` inside it open `CGSol.S_x.MSTUB`."""
+    from cardgraph.assemble import solution_module
+    src = "import Mathlib\nnamespace MSTUB.Aux\nopen MSTUB\ntheorem helper : True := trivial\nend MSTUB.Aux\n\ntheorem solution : True := trivial\n"
+    out = solution_module(src, "X")
+    assert out == src.replace("theorem solution", "theorem CGSol.S_X.solution")
+    assert "namespace CGSol.S_X" in solution_module(src, "X", wrap=True)      # clash fallback

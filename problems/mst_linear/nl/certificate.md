@@ -1,0 +1,3 @@
+**Certificate procedure** (paper Lemma 1.2 / Lemma 3.1). For every $\varepsilon > 0$ there is a constant $C_\varepsilon$ with the following property. For every multigraph with $n$ vertices, $m$ edges and no isolated vertices, there is a comparison procedure that may also call an exact-MSF oracle on multigraphs whose edges are copies of distinct input edges. For every assignment of distinct weights it outputs a forest $F \subseteq E$ using at most $C_\varepsilon m$ comparisons, and
+$$|F| + |U(F)| + \sum_i |E_i| \le \varepsilon m + C_\varepsilon \sqrt{nm},$$
+where $U(F)$ is the set of edges not supported by $F$ and the $E_i$ are the edge sets of the oracle calls. An edge $e$ is supported by $F$ when its endpoints are joined by edges of $F$ of weight at most $w(e)$.
