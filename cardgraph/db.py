@@ -91,6 +91,21 @@ CREATE TABLE IF NOT EXISTS session_roots (       -- which problems a session's t
   share REAL NOT NULL,
   PRIMARY KEY (session_id, root_id)
 );
+CREATE TABLE IF NOT EXISTS escalations (        -- requests to run a card with a stronger model
+  id INTEGER PRIMARY KEY,
+  card_id INTEGER NOT NULL REFERENCES cards(id),
+  requested_by TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  model TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',        -- pending | running | used | cancelled
+  created_at REAL NOT NULL,
+  run TEXT,                                      -- run in which it was taken
+  taken_by TEXT,
+  taken_at REAL,
+  finished_at REAL,
+  outcome TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS posts (
   id INTEGER PRIMARY KEY,
   agent TEXT NOT NULL,
@@ -125,6 +140,7 @@ def _add_column(conn: sqlite3.Connection, table: str, name: str, ddl: str) -> No
 
 def _migrate(conn: sqlite3.Connection) -> None:
     """Additive, idempotent schema upgrades for databases created by older versions."""
+    _add_column(conn, "sessions", "model", "model TEXT NOT NULL DEFAULT ''")
     _add_column(conn, "submissions", "author",
                 # who wrote the proof; NULL means the submitting agent did
                 "author TEXT")

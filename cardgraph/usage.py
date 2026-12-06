@@ -33,6 +33,7 @@ class SessionUsage:
     is_error: bool = False
     result: str = ""
     parsed: bool = False
+    model: str = ""
 
     @property
     def total(self) -> int:
@@ -61,7 +62,7 @@ def parse_session_output(text: str) -> SessionUsage:
                 num_turns=int(d.get("num_turns") or 0),
                 is_error=bool(d.get("is_error")),
                 result=str(d.get("result") or "\n".join(d.get("errors") or [])),
-                parsed=True)
+                parsed=True, model=",".join(sorted((d.get("modelUsage") or {}).keys())))
     return SessionUsage(result=text.strip())
 
 
@@ -96,10 +97,10 @@ def record_session(g: Graph, *, run: str, agent: str, start: float, end: float, 
         cur = g.conn.execute(
             "INSERT INTO sessions(run, agent, started, ended, exit_code, input_tokens,"
             " cache_creation_tokens, cache_read_tokens, output_tokens, cost_usd, num_turns,"
-            " is_error, parsed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " is_error, parsed, model) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (run, agent, start, end, exit_code, u.input_tokens, u.cache_creation_tokens,
              u.cache_read_tokens, u.output_tokens, u.cost_usd, u.num_turns, int(u.is_error),
-             int(u.parsed)))
+             int(u.parsed), u.model))
         sid = cur.lastrowid
         for r in roots:
             g.conn.execute("INSERT INTO session_roots VALUES (?,?,?)", (sid, r, 1 / len(roots)))
@@ -150,3 +151,11 @@ def parse_tokens(s: str) -> int:
     s = s.strip().lower().replace("_", "").replace(",", "")
     mult = {"k": 1e3, "m": 1e6, "b": 1e9, "g": 1e9}.get(s[-1:], 1)
     return int(float(s[:-1] if mult != 1 else s) * mult)
+
+
+def by_model(conn, run: str | None = None) -> list[dict]:
+    where, args = ("WHERE run=?", (run,)) if run else ("", ())
+    return [dict(r) for r in conn.execute(
+        f"SELECT CASE WHEN model='' THEN '(unknown)' ELSE model END AS model, COUNT(*) AS sessions,"
+        f" SUM({TOTAL_SQL}) AS tokens, SUM(cost_usd) AS cost FROM sessions {where}"
+        f" GROUP BY 1 ORDER BY tokens DESC", args)]

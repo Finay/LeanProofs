@@ -127,6 +127,8 @@ cap_reached() {
 run_agent() {
   local name="$1" scratch="$PROJECT/.cg/agents/$1" log="$PROJECT/.cg/logs/$1.log"
   local out="$scratch/.last_session.out" backoff=0 start end rc decision wait reason
+  local esc esc_id esc_prompt esc_note
+  local -a model_args
   mkdir -p "$scratch"
   while (( $(date +%s) < DEADLINE )); do
     if cap_reached; then
@@ -137,16 +139,24 @@ run_agent() {
     if "$CG" frontier --claimed --flagged --limit 1 2>/dev/null | grep -q "frontier is empty"; then
       echo "[$(stamp)] frontier empty; $name exiting" >> "$log"; break
     fi
-    # Every open card is claimed by someone else: wait instead of starting idle sessions.
-    if "$CG" frontier --limit 1 2>/dev/null | grep -q "frontier is empty"; then
+    # A pending model escalation goes first (only granted while usage remains; see escalation.py).
+    esc=$("$CG" --agent "$name" escalation-take --run "$RUN_ID" --cap "$TOKEN_CAP_N" 2>>"$log" || true)
+    esc_id=""; esc_prompt=""; model_args=(${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"})
+    if [[ -n "$esc" ]]; then
+      esc_id=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["id"])' "$esc")
+      esc_prompt=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["prompt"])' "$esc")
+      model_args=(--model "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["model"])' "$esc")")
+      [[ -n "${CG_SESSION_BUDGET_USD:-}" ]] && model_args+=(--max-budget-usd "$CG_SESSION_BUDGET_USD")
+    elif "$CG" frontier --limit 1 2>/dev/null | grep -q "frontier is empty"; then
+      # Every open card is claimed by someone else: wait instead of starting idle sessions.
       sleep_until_deadline_or 60; continue
     fi
-    echo "[$(stamp)] session start" >> "$log"
+    echo "[$(stamp)] session start${esc_id:+ (escalation #$esc_id: ${model_args[1]})}" >> "$log"
     # Agents may only run ./cg, so they cannot echo env vars: state identity in the prompt too.
-    local prompt="You are agent \"$name\"; your scratch directory is $scratch. Read $ROOT/agents/SOLVER.md and follow its loop. First check your scratch directory for drafts left by your previous sessions (a session can be cut off by a usage limit) and resume any that still matter. Work until the frontier is empty or your budget is nearly spent, then release your claims and post a summary."
+    local prompt="${esc_prompt}You are agent \"$name\"; your scratch directory is $scratch. Read $ROOT/agents/SOLVER.md and follow its loop. First check your scratch directory for drafts left by your previous sessions (a session can be cut off by a usage limit) and resume any that still matter. Work until the frontier is empty or your budget is nearly spent, then release your claims and post a summary."
     start=$(date +%s.%N)
     if CG_AGENT="$name" CG_SCRATCH="$scratch" CLAUDE_CODE_RETRY_WATCHDOG=1 "$CLAUDE" -p "$prompt" \
-         ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"} \
+         ${model_args[@]+"${model_args[@]}"} \
          --output-format json \
          --permission-mode acceptEdits \
          --allowedTools "Bash(./cg:*)" "Read" "Write" "Edit" "Grep" "Glob" "WebSearch" "WebFetch" \
@@ -156,7 +166,15 @@ run_agent() {
     "$CG" --agent "$name" record-session --run "$RUN_ID" --start "$start" --end "$end" --exit "$rc" \
       --output "$out" >> "$log" 2>&1 || echo "[$(stamp)] could not record session usage" >> "$log"
     echo "[$(stamp)] session end (exit $rc, $(printf '%.0f' "$(echo "$end - $start" | bc)")s)" >> "$log"
+    esc_note=""
+    if [[ -n "$esc_id" ]]; then
+      esc_note=$("$CG" escalation-finish "$esc_id" --output "$out" 2>&1 || true)
+      echo "[$(stamp)] $esc_note" >> "$log"
+    fi
     "$CG" --agent "$name" release-all >> "$log" 2>&1 || true
+    # The escalation model hit its own limit: the request is requeued and this agent
+    # just carries on with the default model, without pausing.
+    if [[ "$esc_note" == *"model-limit"* ]]; then sleep 5; continue; fi
     decision=$(PYTHONPATH="$ROOT" python3 -m cardgraph.limits "$out" "$rc" \
                "$(printf '%.0f' "$(echo "$end - $start" | bc)")" "$backoff" 2>>"$log" || echo "300 300 limits helper failed")
     wait=${decision%% *}; reason=${decision#* }; backoff=${reason%% *}; reason=${reason#* }

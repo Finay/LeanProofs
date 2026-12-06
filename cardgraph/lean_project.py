@@ -39,6 +39,12 @@ class Config:
     max_heartbeats: int = 4000000
     timeout_s: int = 1800
     state_dir: str = ".cg"
+    # Model escalation (see cardgraph/escalation.py)
+    escalation_model: str = "claude-fable-5-2"
+    escalation_min_failures: int = 3        # failed verifications on the card before a request is allowed
+    escalation_min_budget_frac: float = 0.25  # grant only while this fraction of the run's token cap remains
+    escalation_max_per_run: int = 10
+    escalation_max_per_card: int = 1
 
     @property
     def state(self) -> Path:

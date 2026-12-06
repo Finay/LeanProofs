@@ -76,6 +76,9 @@
     border-bottom: 1px solid var(--rule); }
   .agents-head h2 { font: 600 13px var(--sans); color: var(--ink-2); margin: 0; }
   .agents-head .count { font-size: 13px; color: var(--ink-3); }
+  .esc { display: inline-block; font-size: 12px; line-height: 1.4; padding: 0 6px; border-radius: 3px;
+    color: var(--sheet); background: var(--ink); }
+  .esc.pending { color: var(--ink); background: none; border: 1px solid var(--ink-3); }
   .usage { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--ink-2); }
   .usage .meter { width: 160px; height: 6px; border-radius: 3px; background: var(--rule); overflow: hidden; flex: none; }
   .usage .meter span { display: block; height: 100%; background: var(--work); }
@@ -233,6 +236,8 @@ const math = el => { if (window.renderMathInElement) renderMathInElement(el, {
   delimiters: [{left: "$$", right: "$$", display: true}, {left: "$", right: "$", display: false}], throwOnError: false }); };
 const fmtTok = n => { n = Number(n || 0); const f = (x, u) => x.toFixed(1).replace(/\.0$/, "") + u;
   return n >= 1e9 ? f(n/1e9, "B") : n >= 1e6 ? f(n/1e6, "M") : n >= 1e3 ? f(n/1e3, "k") : String(Math.round(n)); };
+const modelName = m => /fable/i.test(m || "") ? "Fable" : /opus/i.test(m || "") ? "Opus"
+  : /sonnet/i.test(m || "") ? "Sonnet" : /haiku/i.test(m || "") ? "Haiku" : (m || "default model");
 const markClass = n => n.status === "Open" && n.claim ? "claimed" : n.status;
 const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\w)/g, "$1<em>$2</em>");
 const plain = s => md(s).replace(/<\/?strong>/g, "");
@@ -275,6 +280,9 @@ function nodeHTML(n, byId) {
   if (n.reviews.flag) tags.push(`<span class="flag">flagged ×${n.reviews.flag}</span>`);
   else if (n.status === "Open" && !n.reviews.ok) tags.push("unreviewed");
   if (n.deprecated) tags.push(`<span class="flag">deprecated</span>`);
+  if (n.escalation) tags.push(n.escalation.status === "running"
+    ? `<span class="esc">on ${esc(modelName(n.escalation.model))} with ${esc(n.escalation.taken_by)}</span>`
+    : `<span class="esc pending">waiting for ${esc(modelName(n.escalation.model))}</span>`);
   let kids = "";
   const live = n.sketches.filter(s => !s.dead), dead = n.sketches.filter(s => s.dead);
   for (const sk of [...live, ...dead]) {
@@ -317,7 +325,9 @@ function renderAgents() {
   if (!data.agents.length) { cnt.textContent = "";
     el.innerHTML = `<p class="empty">No agents have run yet. Start some with scripts/swarm.sh N.</p>`; return; }
   const working = data.agents.filter(a => a.state === "working").length;
-  cnt.textContent = `${working} of ${data.agents.length} in a session`;
+  const waitingEsc = (data.escalations || []).filter(e => e.status === "pending").length;
+  cnt.textContent = `${working} of ${data.agents.length} in a session` +
+    (waitingEsc ? `, ${waitingEsc} escalation${waitingEsc > 1 ? "s" : ""} waiting` : "");
   el.innerHTML = data.agents.map(a => {
     let st = { working: "in a session", waiting: "waiting for an open card", paused: `paused for ${until(a.since)}`,
       done: "finished", stopped: "stopped", idle: "idle" }[a.state] || a.state;
@@ -326,7 +336,7 @@ function renderAgents() {
     const tr = data.tokens.agents_run[a.name], ta = data.tokens.agents_all[a.name];
     const tok = tr ? `${fmtTok(tr.tokens)} tokens this run` : ta ? `${fmtTok(ta.tokens)} tokens in earlier runs` : "";
     return `<div class="agent ${esc(a.state)}" title="${esc(a.detail)}">
-      <div class="l1"><b>${esc(a.name)}</b><span class="st">${st}</span></div>
+      <div class="l1"><b>${esc(a.name)}</b><span class="st">${st}</span>${a.escalation ? `<span class="esc" title="Escalated session on ${esc(a.escalation.card)}">${esc(modelName(a.escalation.model))}</span>` : ""}</div>
       <div class="l2">${on}<span>${a.accepted}/${a.submissions} accepted</span>${tok ? `<span class="tok">${tok}</span>` : ""}</div>
     </div>`;
   }).join("");
@@ -340,9 +350,11 @@ function renderUsage() {
   el.className = "usage" + (frac >= 1 ? " over" : frac >= 0.8 ? " near" : "");
   const loose = t.roots_run[""];
   el.title = loose ? `${fmtTok(loose.tokens)} of this run's tokens went to sessions that touched no problem (e.g. only reviewing or waiting).` : "";
+  const strong = (t.models_run || []).filter(m => /fable/i.test(m.model)).reduce((a, m) => a + (m.tokens || 0), 0);
+  const share = strong ? `, ${fmtTok(strong)} on Fable` : "";
   el.innerHTML = cap
-    ? `<span>Run ${esc(run.run)}: ${fmtTok(used)} of ${fmtTok(cap)} tokens, ${status}</span><span class="meter" role="img" aria-label="${Math.round(100 * frac)}% of the token cap"><span style="width:${Math.min(100, 100 * frac).toFixed(1)}%"></span></span>`
-    : `<span>Run ${esc(run.run)}: ${fmtTok(used)} tokens, no cap, ${status}</span>`;
+    ? `<span>Run ${esc(run.run)}: ${fmtTok(used)} of ${fmtTok(cap)} tokens${share}, ${status}</span><span class="meter" role="img" aria-label="${Math.round(100 * frac)}% of the token cap"><span style="width:${Math.min(100, 100 * frac).toFixed(1)}%"></span></span>`
+    : `<span>Run ${esc(run.run)}: ${fmtTok(used)} tokens${share}, no cap, ${status}</span>`;
 }
 
 function renderTree() {

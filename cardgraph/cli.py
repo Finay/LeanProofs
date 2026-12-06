@@ -326,9 +326,58 @@ def cmd_tokens(args):
     for r in usage.by_agent(g.conn, args.run):
         print(f"  {r['agent']:<10} {usage.fmt(r['tokens']):>8}  ({usage.fmt(r['output'])} output,"
               f" {r['sessions']} sessions, ~${r['cost'] or 0:.2f})")
+    print(f"Tokens by model ({scope}):")
+    for r in usage.by_model(g.conn, args.run):
+        print(f"  {r['model']:<22} {usage.fmt(r['tokens']):>8}  ({r['sessions']} sessions, ~${r['cost'] or 0:.2f})")
     print(f"Tokens by problem ({scope}):")
     for r in usage.by_root(g.conn, args.run):
         print(f"  {r['root'] or '(not tied to a problem)':<40} {usage.fmt(r['tokens']):>8}  (~${r['cost'] or 0:.2f})")
+    return 0
+
+
+def cmd_escalate(args):
+    from . import escalation
+    cfg, g, mirror = _ctx(args)
+    eid = escalation.request(g, cfg, card_name=args.card, agent=_agent(args),
+                             reason=_read(args.reason, args.reason_file, "--reason"), force=args.force)
+    print(f"escalation #{eid} queued: {args.card} is reserved for one {cfg.escalation_model} session. "
+          "Release your claim on it (done) and move on to another card.")
+    return 0
+
+
+def cmd_escalations(args):
+    from . import escalation
+    cfg, g, mirror = _ctx(args)
+    rows = g.q("SELECT e.*, c.name AS card FROM escalations e JOIN cards c ON c.id=e.card_id"
+               " ORDER BY e.id DESC LIMIT ?", args.limit)
+    blocked = escalation.blocked_until(g)
+    if blocked > time.time():
+        print(f"{cfg.escalation_model} is at its usage limit until {time.strftime('%a %H:%M', time.localtime(blocked))}")
+    if not rows:
+        print("no escalations yet")
+    for e in rows:
+        who = f", taken by {e['taken_by']}" if e["taken_by"] else ""
+        print(f"#{e['id']} {e['card']} [{e['status']}] {e['model']}, requested by {e['requested_by']}{who}"
+              f"{': ' + e['outcome'] if e['outcome'] else ''}\n    reason: {e['reason'][:200]}")
+    return 0
+
+
+def cmd_escalation_take(args):
+    """Used by swarm.sh: print the escalation this agent should run now as JSON, or nothing."""
+    from . import escalation
+    cfg, g, mirror = _ctx(args)
+    e = escalation.take(g, cfg, agent=_agent(args), run=args.run, token_cap=args.cap)
+    if e:
+        e["prompt"] = escalation.prompt_for(e)
+        print(json.dumps(e))
+    return 0
+
+
+def cmd_escalation_finish(args):
+    from . import escalation
+    cfg, g, mirror = _ctx(args)
+    out = Path(args.output).read_text(errors="replace") if Path(args.output).exists() else ""
+    print(f"escalation #{args.id}: {escalation.finish(g, args.id, out)}")
     return 0
 
 
@@ -514,6 +563,20 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("tokens", cmd_tokens, "token usage per agent and per problem; --check CAP for the run cap")
     sp.add_argument("--run", help="restrict to one swarm run (default: all runs)")
     sp.add_argument("--check", metavar="CAP", help="exit 3 if --run has used at least CAP tokens (e.g. 200M)")
+
+    sp = add("escalate", cmd_escalate,
+             "ask for one session on a stronger model for a card you are stuck on (rules in SOLVER.md)")
+    sp.add_argument("card"); sp.add_argument("--reason"); sp.add_argument("--reason-file")
+    sp.add_argument("--force", action="store_true", help="skip the necessity checks (humans only)")
+
+    sp = add("escalations", cmd_escalations, "list escalation requests and their status")
+    sp.add_argument("--limit", type=int, default=20)
+
+    sp = add("escalation-take", cmd_escalation_take, "(swarm.sh) claim the next pending escalation")
+    sp.add_argument("--run", required=True); sp.add_argument("--cap", type=int, required=True)
+
+    sp = add("escalation-finish", cmd_escalation_finish, "(swarm.sh) close an escalation after its session")
+    sp.add_argument("id", type=int); sp.add_argument("--output", required=True)
 
     add("release-all", cmd_release_all, "drop every claim held by this agent")
 

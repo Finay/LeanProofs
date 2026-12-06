@@ -39,6 +39,15 @@ def _first_line(s: str) -> str:
     return ""
 
 
+def _card_escalation(conn, cid: int) -> dict | None:
+    try:
+        r = conn.execute("SELECT status, model, taken_by FROM escalations WHERE card_id=? AND status IN"
+                         " ('pending','running') ORDER BY id DESC LIMIT 1", (cid,)).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    return dict(r) if r else None
+
+
 def _tree(conn, root_id: int, now: float) -> tuple[dict, dict]:
     """Nested tree of live sketches. A card reached twice is emitted once and
     referenced afterwards ({"ref": id}). Returns (tree, counts)."""
@@ -76,6 +85,7 @@ def _tree(conn, root_id: int, now: float) -> tuple[dict, dict]:
         return {
             "id": cid, "name": c["name"], "status": c["status"],
             "deprecated": bool(c["deprecated_at"]), "nl": _first_line(c["nl"]),
+            "escalation": _card_escalation(conn, cid),
             "claim": {"agent": claim["agent"], "left": int(claim["expires_at"] - now)} if claim else None,
             "reviews": {"ok": sum(r["verdict"] == "ok" for r in rv),
                         "flag": sum(r["verdict"] == "flag" for r in rv)},
@@ -131,7 +141,14 @@ def _agents(cfg: Config, conn, now: float) -> list[dict]:
         # credit goes to whoever wrote the proof (author), falling back to the submitter
         subs = conn.execute("SELECT COUNT(*) AS n, SUM(status IN ('ACCEPTED','SKETCH_ACCEPTED')) AS ok"
                             " FROM submissions WHERE COALESCE(author, agent)=?", (name,)).fetchone()
+        esc = None
+        try:
+            esc = conn.execute("SELECT c.name AS card, e.model FROM escalations e JOIN cards c ON"
+                               " c.id=e.card_id WHERE e.status='running' AND e.taken_by=?", (name,)).fetchone()
+        except sqlite3.OperationalError:
+            pass
         out.append({"name": name, "state": state, "since": since, "detail": detail,
+                    "escalation": dict(esc) if esc else None,
                     "claims": claims, "submissions": subs["n"], "accepted": subs["ok"] or 0})
     return out
 
@@ -154,7 +171,19 @@ def _tokens(cfg: Config, conn) -> dict:
         "agents_all": {r["agent"]: r for r in usage.by_agent(conn)},
         "roots_all": {(r["root"] or ""): r for r in usage.by_root(conn)},
         "roots_run": {(r["root"] or ""): r for r in usage.by_root(conn, rid)} if rid else {},
+        "models_run": usage.by_model(conn, rid) if rid else [],
+        "models_all": usage.by_model(conn),
     }
+
+
+def _escalations(conn) -> list[dict]:
+    try:
+        return [dict(r) for r in conn.execute(
+            "SELECT e.id, c.name AS card, e.status, e.model, e.requested_by, e.taken_by, e.reason,"
+            " e.outcome, e.created_at, e.taken_at, e.finished_at FROM escalations e"
+            " JOIN cards c ON c.id=e.card_id ORDER BY e.id DESC LIMIT 20")]
+    except sqlite3.OperationalError:   # database from before escalations existed
+        return []
 
 
 def state(cfg: Config) -> dict:
@@ -174,7 +203,8 @@ def state(cfg: Config) -> dict:
             "SELECT s.id, s.agent, s.author, s.status, s.kind, s.created_at, s.finished_at, c.name AS card"
             " FROM submissions s JOIN cards c ON c.id=s.card_id ORDER BY s.id DESC LIMIT 25")]
         return {"now": now, "roots": roots, "agents": _agents(cfg, conn, now),
-                "feed": feed, "submissions": recent, "tokens": _tokens(cfg, conn)}
+                "feed": feed, "submissions": recent, "tokens": _tokens(cfg, conn),
+                "escalations": _escalations(conn)}
     finally:
         conn.close()
 

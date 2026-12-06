@@ -35,4 +35,10 @@ scripts/swarm.sh 4                          # 4 agents, detached; 7-day deadline
 python3 -m pytest                           # tests
 ```
 
+Agents stuck on a card can ask for one session on a stronger model (Fable). This needs repeated failures and a reason, and is granted only while the run's token budget has room; see `CLAUDE.md`.
+
 `problems/` holds each root's statement, plain-language text and optional reference material. `agents/SOLVER.md` is the agents' playbook. `CLAUDE.md` documents the architecture.
+
+## License
+
+MIT (see `LICENSE`). `cardgraph/lean/CG/Util.lean` adapts Apache-2.0 code from [anthropics/fermats-last-theorem](https://github.com/anthropics/fermats-last-theorem); that notice is kept in the file.

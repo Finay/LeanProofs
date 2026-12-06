@@ -255,12 +255,17 @@ class Graph:
                         queue.append((k["id"], depth + 1))
                 continue
             claim = self.q1("SELECT * FROM claims WHERE card_id=? AND expires_at>?", cid, now)
+            # A pending escalation reserves its card, except while the escalation model is
+            # at its usage limit: then default-model agents may keep working on the card.
+            esc = self.q1("SELECT id, status FROM escalations WHERE card_id=? AND (status='running'"
+                          " OR (status='pending' AND COALESCE((SELECT CAST(value AS REAL) FROM meta"
+                          " WHERE key='escalation_blocked_until'), 0) <= ?))", cid, now)
             ok, flag = self.review_counts(cid)
             if flag and not include_flagged:
                 continue
-            if claim and not include_claimed:
+            if (claim or esc) and not include_claimed:   # an escalated card is reserved
                 continue
-            out.append({"card": card, "depth": depth, "claim": claim,
+            out.append({"card": card, "depth": depth, "claim": claim, "escalation": esc,
                         "reviews_ok": ok, "reviews_flag": flag,
                         "attempts": self.q1("SELECT COUNT(*) AS n FROM submissions"
                                             " WHERE card_id=?", cid)["n"]})
