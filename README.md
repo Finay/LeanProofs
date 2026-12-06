@@ -41,4 +41,4 @@ Agents stuck on a card can ask for one session on a stronger model (Fable). This
 
 ## License
 
-MIT (see `LICENSE`). `cardgraph/lean/CG/Util.lean` adapts Apache-2.0 code from [anthropics/fermats-last-theorem](https://github.com/anthropics/fermats-last-theorem); that notice is kept in the file.
+MIT (see `LICENSE`). See `NOTICE`: `cardgraph/lean/CG/Util.lean` adapts Apache-2.0 code from [anthropics/fermats-last-theorem](https://github.com/anthropics/fermats-last-theorem); that notice is kept in the file.

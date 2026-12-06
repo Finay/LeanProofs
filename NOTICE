@@ -1,0 +1,10 @@
+LeanProofs
+Copyright (c) 2026 Kian Benner. Licensed under the MIT License (see LICENSE).
+
+Third-party material:
+
+cardgraph/lean/CG/Util.lean adapts code from P2M/Util.lean in
+https://github.com/anthropics/fermats-last-theorem, Copyright 2026 Anthropic,
+PBC, licensed under the Apache License, Version 2.0
+(http://www.apache.org/licenses/LICENSE-2.0). That notice is retained in the
+file.

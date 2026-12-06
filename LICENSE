@@ -19,11 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-cardgraph/lean/CG/Util.lean adapts code from P2M/Util.lean in
-https://github.com/anthropics/fermats-last-theorem, Copyright 2026 Anthropic,
-PBC, licensed under the Apache License, Version 2.0
-(http://www.apache.org/licenses/LICENSE-2.0). That notice is retained in the
-file.
