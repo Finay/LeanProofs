@@ -141,6 +141,9 @@ def _add_column(conn: sqlite3.Connection, table: str, name: str, ddl: str) -> No
 def _migrate(conn: sqlite3.Connection) -> None:
     """Additive, idempotent schema upgrades for databases created by older versions."""
     _add_column(conn, "sessions", "model", "model TEXT NOT NULL DEFAULT ''")
+    _add_column(conn, "sessions", "transcript",
+                # Claude Code session id when imported from a local transcript (cg import-usage)
+                "transcript TEXT")
     _add_column(conn, "submissions", "author",
                 # who wrote the proof; NULL means the submitting agent did
                 "author TEXT")

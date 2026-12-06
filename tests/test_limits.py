@@ -166,3 +166,43 @@ def test_swarm_detaches_and_survives_its_caller(project):
     assert run["ended"] and run["end_reason"] == "deadline"
     assert len((tmp / "calls.txt").read_text().splitlines()) >= 1
     assert not (tmp / ".cg" / "swarm.pids").exists()
+
+
+def _transcript(path, first_user, t0, responses):
+    """Write a minimal Claude Code transcript: one user line, then assistant lines.
+    Each response appears twice (two content blocks share an id), as in real transcripts."""
+    from datetime import datetime, timezone
+    iso = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z")
+    lines = [{"type": "user", "timestamp": iso(t0), "message": {"role": "user", "content": first_user}}]
+    for i, (dt, inp, out) in enumerate(responses):
+        msg = {"id": f"msg_{i}", "model": "claude-opus-5-5",
+               "usage": {"input_tokens": inp, "cache_creation_input_tokens": 0,
+                         "cache_read_input_tokens": 1000, "output_tokens": out}}
+        lines += [{"type": "assistant", "timestamp": iso(t0 + dt), "message": msg}] * 2
+    path.write_text("\n".join(json.dumps(l) for l in lines) + "\n")
+
+
+def test_import_usage_from_transcripts(project):
+    from cardgraph import usage
+    tmp, g, fake = project
+    tdir = tmp / "transcripts"; tdir.mkdir()
+    t0 = time.time() - 3600
+    rid = g.card("Imo.root")["id"]
+    # agent-1's session (named prompt) and two unnamed early sessions that overlap it
+    _transcript(tdir / "s1.jsonl", 'You are agent "agent-1"; ... Read /x/agents/SOLVER.md', t0, [(5, 10, 5), (60, 10, 5)])
+    _transcript(tdir / "s2.jsonl", "Read agents/SOLVER.md and follow its loop.", t0 + 1, [(5, 3, 1), (50, 3, 1)])
+    _transcript(tdir / "s3.jsonl", "Read agents/SOLVER.md and follow its loop.", t0 + 40, [(2, 1, 1)])
+    _transcript(tdir / "other.jsonl", "fix my code", t0, [(1, 1, 1)])         # not a swarm session
+    sid = g.new_submission(rid, "agent-2", "prove", "x", "")
+    g.conn.execute("UPDATE submissions SET created_at=? WHERE id=?", (t0 + 20, sid))  # agent-2 submitted during s2
+    rows = usage.import_transcripts(g, tdir)
+    by = {r["session"]: r for r in rows}
+    assert set(by) == {"s1", "s2", "s3"}
+    assert by["s1"]["input_tokens"] == 20 and by["s1"]["responses"] == 2            # duplicates collapsed
+    assert by["s2"]["agent"] == "agent-2" and by["s2"]["agent_inferred"]            # unique submitter
+    # s3 overlaps both agent-1's and agent-2's sessions and wrote nothing: ambiguous
+    assert by["s3"]["agent"] == "agent-?"
+    # had s2 ended before s3 began, agent-2 (the run's only other active agent) would be inferred
+    assert by["s2"]["roots"] == ["Imo.root"]
+    assert usage.import_transcripts(g, tdir) == []                                  # idempotent
+    assert g.q1("SELECT COUNT(*) AS n FROM sessions WHERE transcript IS NOT NULL")["n"] == 3

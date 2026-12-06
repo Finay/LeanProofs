@@ -322,16 +322,18 @@ def cmd_tokens(args):
         print(f"run {args.run}: {usage.fmt(used)} of {usage.fmt(cap) if cap else 'unlimited'} tokens")
         return 3 if cap and used >= cap else 0
     scope = f"run {args.run}" if args.run else "all runs"
+    # sessions imported from transcripts carry no cost estimate; don't print a fake $0
+    cost = lambda r: f", ~${r['cost']:.2f} (API-price estimate)" if r.get("cost") else ""
     print(f"Tokens by agent ({scope}):")
     for r in usage.by_agent(g.conn, args.run):
         print(f"  {r['agent']:<10} {usage.fmt(r['tokens']):>8}  ({usage.fmt(r['output'])} output,"
-              f" {r['sessions']} sessions, ~${r['cost'] or 0:.2f})")
+              f" {r['sessions']} sessions{cost(r)})")
     print(f"Tokens by model ({scope}):")
     for r in usage.by_model(g.conn, args.run):
-        print(f"  {r['model']:<22} {usage.fmt(r['tokens']):>8}  ({r['sessions']} sessions, ~${r['cost'] or 0:.2f})")
+        print(f"  {r['model']:<22} {usage.fmt(r['tokens']):>8}  ({r['sessions']} sessions{cost(r)})")
     print(f"Tokens by problem ({scope}):")
     for r in usage.by_root(g.conn, args.run):
-        print(f"  {r['root'] or '(not tied to a problem)':<40} {usage.fmt(r['tokens']):>8}  (~${r['cost'] or 0:.2f})")
+        print(f"  {r['root'] or '(not tied to a problem)':<40} {usage.fmt(r['tokens']):>8}{cost(r)}")
     return 0
 
 
@@ -378,6 +380,23 @@ def cmd_escalation_finish(args):
     cfg, g, mirror = _ctx(args)
     out = Path(args.output).read_text(errors="replace") if Path(args.output).exists() else ""
     print(f"escalation #{args.id}: {escalation.finish(g, args.id, out)}")
+    return 0
+
+
+def cmd_import_usage(args):
+    """Backfill token usage from Claude Code's local transcripts of swarm sessions."""
+    from . import usage
+    cfg, g, mirror = _ctx(args)
+    d = Path(args.dir) if args.dir else usage.transcript_dir(cfg.root)
+    rows = usage.import_transcripts(g, d, dry_run=args.dry_run)
+    if not rows:
+        print(f"nothing new to import from {d}")
+        return 0
+    for t in rows:
+        who = t["agent"] + (" (inferred)" if t["agent_inferred"] else "")
+        print(f"{t['run']}  {who:<20} {usage.fmt(t['input_tokens'] + t['cache_creation_tokens'] + t['cache_read_tokens'] + t['output_tokens']):>7}"
+              f"  {t['model'] or '?':<18} {', '.join(t['roots']) or '(no problem)'}")
+    print(f"{'would import' if args.dry_run else 'imported'} {len(rows)} session(s) from {d}")
     return 0
 
 
@@ -577,6 +596,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("escalation-finish", cmd_escalation_finish, "(swarm.sh) close an escalation after its session")
     sp.add_argument("id", type=int); sp.add_argument("--output", required=True)
+
+    sp = add("import-usage", cmd_import_usage,
+             "backfill token usage of past swarm sessions from Claude Code's local transcripts")
+    sp.add_argument("--dir", help="transcript directory (default: ~/.claude/projects/<this project>)")
+    sp.add_argument("--dry-run", action="store_true")
 
     add("release-all", cmd_release_all, "drop every claim held by this agent")
 
