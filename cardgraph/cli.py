@@ -19,9 +19,24 @@ from .graph import Graph, GraphError
 from .lean_project import Config, Mirror
 
 
+def _jailed(file: str) -> Path:
+    """With CG_FILE_JAIL=1 (blind runs), `cg` reads files only inside the project, so an agent
+    can't pull outside material (e.g. a paper elsewhere on disk) into the graph via cg itself."""
+    path = Path(file).resolve()
+    if os.environ.get("CG_FILE_JAIL") == "1":
+        root = Path(os.environ.get("CG_ROOT") or Config.load().root).resolve()
+        if path != root and root not in path.parents:
+            raise GraphError(f"{file}: outside the project directory; this run only reads files inside {root}")
+    return path
+
+
+def _readfile(file: str) -> str:
+    return _jailed(file).read_text()
+
+
 def _read(value: str | None, file: str | None, what: str, required=True) -> str:
     if file:
-        return Path(file).read_text()
+        return _readfile(file)
     if value is not None:
         return value
     if required:
@@ -97,7 +112,7 @@ def cmd_add_card(args):
             agent=_agent(args), is_root=is_root, priority=args.priority, refs=refs,
             after_root=args.after, milestone_of=args.milestone_of,
             approved=(not is_root) or args.approve,
-            witness=Path(args.witness_file).read_text() if args.witness_file else "",
+            witness=_readfile(args.witness_file) if args.witness_file else "",
             trivial_ok=args.allow_trivial)
     except verify.PublishError as e:
         print(f"REJECTED: {e}")
@@ -169,7 +184,7 @@ def cmd_history(args):
 def cmd_add_def(args):
     cfg, g, mirror = _ctx(args)
     try:
-        did = verify.publish_definition(g, mirror, name=args.name, code=Path(args.file).read_text(),
+        did = verify.publish_definition(g, mirror, name=args.name, code=_readfile(args.file),
                                         nl=_read(args.nl, args.nl_file, "--nl"), agent=_agent(args))
     except verify.PublishError as e:
         print(f"REJECTED: {e}")
@@ -182,7 +197,7 @@ def cmd_add_def(args):
 def cmd_verify(args):
     cfg, g, mirror = _ctx(args)
     v = verify.verify_submission(
-        g, mirror, card_name=args.card, source=Path(args.file).read_text(), agent=_agent(args),
+        g, mirror, card_name=args.card, source=_readfile(args.file), agent=_agent(args),
         kind="disprove" if args.disprove else "prove",
         explanation=_read(args.explain, args.explain_file, "--explain", required=False),
         author=args.author, allow_proved=args.allow_proved, skip_milestones=args.skip_milestones)
@@ -212,7 +227,7 @@ def _draft_card(g, file: str, explicit: str | None):
 
 def cmd_check(args):
     cfg, g, mirror = _ctx(args)
-    ok, out = verify.check_draft(mirror, str(Path(args.file).resolve()))
+    ok, out = verify.check_draft(mirror, str(_jailed(args.file)))
     print(out.strip() or "(no output)")
     print("OK" if ok else "NOT OK")
     card = _draft_card(g, args.file, args.card)
@@ -421,6 +436,8 @@ def cmd_record_session(args):
     out = Path(args.output).read_text(errors="replace") if Path(args.output).exists() else ""
     sid, u, roots = usage.record_session(g, run=args.run, agent=_agent(args), start=args.start,
                                          end=args.end, exit_code=args.exit, output=out)
+    if args.brief:
+        g.conn.execute("UPDATE sessions SET brief_id=? WHERE id=?", (args.brief, sid))
     print(u.result.strip() or "(no final text)")
     print(f"[session {sid}: {usage.fmt(u.total)} tokens ({usage.fmt(u.output_tokens)} output), "
           f"~${u.cost_usd:.2f}, {u.num_turns} turns; counted toward: {', '.join(roots) or 'no problem'}"
@@ -514,6 +531,155 @@ def cmd_import_usage(args):
               f"  {t['model'] or '?':<18} {', '.join(t['roots']) or '(no problem)'}")
     print(f"{'would import' if args.dry_run else 'imported'} {len(rows)} session(s) from {d}")
     return 0
+
+
+def _role() -> str:
+    return os.environ.get("CG_ROLE", "operator" if not os.environ.get("CG_AGENT") else "prover")
+
+
+def cmd_note(args):
+    """Informal notes: the discovery layer (docs/discovery-mode.md)."""
+    from . import discovery as D
+    cfg, g, mirror = _ctx(args)
+    me, q = _agent(args), cfg.referee_quorum
+    if args.action == "add":
+        nid = D.add_note(g, kind=args.kind, title=args.title, body=_read(args.body, args.file, "--body"),
+                         author=me, parents=[int(x) for x in args.parent or []], brief_id=args.brief)
+        print(f"note #{nid} added ({args.kind})")
+    elif args.action == "edit":
+        r = D.edit_note(g, args.id, body=_read(args.body, args.file, "--body"), author=me, title=args.title)
+        print(f"note #{args.id} is now revision r{r}; earlier referee reports no longer count")
+    elif args.action == "show":
+        n = D.note(g, args.id)
+        print(f"#{n['id']} [{n['kind']}, {n['status']}, r{n['revision']}] {n['title']}  by {n['author']}"
+              + (f"  (brief #{n['brief_id']})" if n["brief_id"] else ""))
+        if n["status_reason"]:
+            print(f"status: {n['status_reason']}")
+        ls = D.links(g, n["id"])
+        if ls:
+            print("links: " + ", ".join(ls))
+        print("\n" + n["body"].strip())
+        reps, hidden = D.visible_reports(g, n["id"], me, _role())
+        print(f"\n--- referee reports ({len(reps)} shown" + (", others on this revision hidden until you file yours"
+              if hidden else "") + ") ---")
+        for r in reps:
+            print(f"  r{r['revision']} {r['referee']} [{r['verdict']}] on: {r['joint']}\n    {r['body'].strip()[:1500]}")
+    elif args.action == "list":
+        rows = g.q("SELECT * FROM notes ORDER BY id DESC LIMIT ?", args.limit) if not args.status else \
+            g.q("SELECT * FROM notes WHERE status=? ORDER BY id DESC LIMIT ?", args.status, args.limit)
+        for n in rows:
+            print(f"#{n['id']:<4} {n['kind']:<14} {n['status']:<10} r{n['revision']} {n['author']:<9} {n['title'][:90]}")
+        if not rows:
+            print("no notes yet")
+    elif args.action == "search":
+        terms = (args.query or "").split()
+        where = " AND ".join("(title LIKE ? OR body LIKE ?)" for _ in terms) or "1"
+        for n in g.q(f"SELECT * FROM notes WHERE {where} ORDER BY id DESC LIMIT 40",
+                     *[f"%{t}%" for t in terms for _ in range(2)]):
+            print(f"#{n['id']:<4} {n['kind']:<14} {n['status']:<10} {n['title'][:100]}")
+    elif args.action == "dead-ends":
+        rows = D.dead_ends(g)
+        print("Dead ends and refuted notes (do not repeat these without a new idea):" if rows else "no dead ends recorded yet")
+        for n in rows:
+            why = n["status_reason"] or n["body"].strip().splitlines()[0]
+            print(f"  #{n['id']} {n['title'][:80]}: {why[:220]}")
+    elif args.action == "referee":
+        st = D.referee(g, args.id, referee=me, joint=args.joint or "", verdict=args.verdict or "",
+                       body=_read(args.body, args.file, "--body"), quorum=q)
+        print(f"report filed; note #{args.id} is now {st}")
+    elif args.action == "needs-referee":
+        rows = D.needs_referee(g, me, q)
+        for n in rows:
+            print(f"#{n['id']:<4} {n['kind']:<14} r{n['revision']} by {n['author']:<9} {n['title'][:90]}")
+        if not rows:
+            print("nothing awaits your report")
+    elif args.action == "refute":
+        D.refute(g, args.id, me, _read(args.body, args.file, "--body"))
+        print(f"note #{args.id} refuted (now in the dead-end ledger)")
+    elif args.action == "supersede":
+        D.supersede(g, args.id, args.by, me)
+        print(f"note #{args.id} superseded by #{args.by}")
+    elif args.action == "link":
+        D.link(g, args.id, args.kind_link, args.target)
+        print("linked")
+    elif args.action == "promote":
+        D.promote(g, args.id, agent=me, risky_card=args.risky_card, quorum=q)
+        print(f"note #{args.id} promoted; publish its milestones as cards (--milestone-of the target)")
+    return 0
+
+
+def cmd_brief(args):
+    from . import discovery as D
+    cfg, g, mirror = _ctx(args)
+    me = _agent(args)
+    if args.action == "add":
+        from . import usage
+        bid = D.add_brief(g, title=args.title, direction=args.direction, rationale=args.rationale,
+                          control=args.control, kill=args.kill, forecast=args.forecast,
+                          token_budget=usage.parse_tokens(args.budget), author=me)
+        print(f"brief #{bid} added")
+    elif args.action == "list":
+        for b in g.q("SELECT * FROM briefs ORDER BY id"):
+            print(f"#{b['id']:<3} {b['status']:<9} p={b['forecast']:.2f} spent {D.brief_spent(g, b['id']):>10,} of "
+                  f"{b['token_budget']:,}  {b['taken_by'] or '-':<9} {b['title'][:70]}")
+    elif args.action == "show":
+        b = g.q1("SELECT * FROM briefs WHERE id=?", args.id)
+        if not b:
+            raise GraphError(f"no brief #{args.id}")
+        print(f"brief #{b['id']} [{b['status']}] {b['title']}  (forecast {b['forecast']:.2f}, by {b['author']})\n"
+              f"direction: {b['direction']}\nrationale: {b['rationale']}\ncontrol case: {b['control']}\n"
+              f"kill when: {b['kill']}\nbudget: {D.brief_spent(g, b['id']):,} of {b['token_budget']:,} tokens"
+              + (f"\noutcome: {b['outcome']}" if b["outcome"] else ""))
+        for n in g.q("SELECT id, kind, status, title FROM notes WHERE brief_id=? ORDER BY id", b["id"]):
+            print(f"  note #{n['id']} {n['kind']} {n['status']}: {n['title'][:80]}")
+    elif args.action == "take":
+        b = D.take_brief(g, me)
+        print(json.dumps(b) if (b and args.json) else (f"brief #{b['id']}: {b['title']}" if b else "no open briefs"))
+    elif args.action == "close":
+        D.close_brief(g, args.id, args.status, args.outcome or "", me)
+        print(f"brief #{args.id} {args.status}")
+    return 0
+
+
+def cmd_steer(args):
+    from . import discovery as D
+    cfg, g, mirror = _ctx(args)
+    if args.action == "add":
+        sid = D.steer(g, " ".join(args.text), _agent(args))
+        print(f"steer #{sid} active: it is prepended to every agent prompt until removed")
+    elif args.action == "remove":
+        g.conn.execute("UPDATE steers SET removed_at=? WHERE id=?", (time.time(), int(args.text[0])))
+        print("removed")
+    else:
+        rows = D.active_steers(g)
+        if args.plain:
+            print("\n".join(f"- {r['body']}" for r in rows))
+        else:
+            for r in rows:
+                print(f"#{r['id']} ({r['author']}): {r['body']}")
+            if not rows:
+                print("no active steers")
+    return 0
+
+
+def cmd_exp(args):
+    """Run a Python script in the experiment sandbox (no network, no project files)."""
+    from . import sandbox
+    cfg, g, mirror = _ctx(args)
+    if args.action == "show":
+        e = g.q1("SELECT * FROM experiments WHERE id=?", args.id)
+        if not e:
+            raise GraphError(f"no experiment #{args.id}")
+        print(f"experiment #{e['id']} by {e['agent']} exit {e['exit_code']} in {e['wall_s']:.1f}s"
+              + (f" (note #{e['note_id']})" if e["note_id"] else "") + f"\n--- script ---\n{e['script']}\n"
+              f"--- stdout ---\n{e['stdout']}" + (f"\n--- stderr ---\n{e['stderr']}" if e["stderr"].strip() else ""))
+        return 0
+    eid, r = sandbox.run_experiment(g, agent=_agent(args), script=_readfile(args.file), note_id=args.note,
+                                    timeout_s=args.timeout or cfg.experiment_timeout_s,
+                                    mem_mb=args.mem or cfg.experiment_mem_mb)
+    print(f"experiment #{eid}: exit {r['exit_code']} in {r['wall_s']:.1f}s\n{r['stdout']}"
+          + (f"\n[stderr]\n{r['stderr'][-3000:]}" if r["stderr"].strip() else ""))
+    return 0 if r["exit_code"] == 0 else 1
 
 
 def cmd_release_all(args):
@@ -711,6 +877,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--run", required=True); sp.add_argument("--start", type=float, required=True)
     sp.add_argument("--end", type=float, required=True); sp.add_argument("--exit", type=int, required=True)
     sp.add_argument("--output", required=True, help="file holding the session's stdout/stderr")
+    sp.add_argument("--brief", type=int, help="explorer sessions: the brief the tokens count toward")
 
     sp = add("tokens", cmd_tokens, "token usage per agent and per problem; --check CAP for the run cap")
     sp.add_argument("--run", help="restrict to one swarm run (default: all runs)")
@@ -746,6 +913,35 @@ def build_parser() -> argparse.ArgumentParser:
              "backfill token usage of past swarm sessions from Claude Code's local transcripts")
     sp.add_argument("--dir", help="transcript directory (default: ~/.claude/projects/<this project>)")
     sp.add_argument("--dry-run", action="store_true")
+
+    sp = add("note", cmd_note, "informal notes: add/edit/show/list/search/dead-ends/referee/needs-referee/"
+                               "refute/supersede/link/promote")
+    sp.add_argument("action", choices=["add", "edit", "show", "list", "search", "dead-ends", "referee",
+                                       "needs-referee", "refute", "supersede", "link", "promote"])
+    sp.add_argument("id", nargs="?", type=int)
+    sp.add_argument("--kind", default="idea"); sp.add_argument("--title"); sp.add_argument("--body")
+    sp.add_argument("--file"); sp.add_argument("--parent", action="append"); sp.add_argument("--brief", type=int)
+    sp.add_argument("--joint"); sp.add_argument("--verdict", choices=["pass", "gap", "fatal"])
+    sp.add_argument("--by", type=int); sp.add_argument("--kind-link", dest="kind_link")
+    sp.add_argument("--target"); sp.add_argument("--risky-card"); sp.add_argument("--status")
+    sp.add_argument("--query"); sp.add_argument("--limit", type=int, default=40)
+
+    sp = add("brief", cmd_brief, "research briefs: add/list/show/take/close")
+    sp.add_argument("action", choices=["add", "list", "show", "take", "close"])
+    sp.add_argument("id", nargs="?", type=int)
+    sp.add_argument("--title"); sp.add_argument("--direction"); sp.add_argument("--rationale")
+    sp.add_argument("--control"); sp.add_argument("--kill"); sp.add_argument("--forecast", type=float, default=0.1)
+    sp.add_argument("--budget", default="20M"); sp.add_argument("--status", default="retired")
+    sp.add_argument("--outcome"); sp.add_argument("--json", action="store_true")
+
+    sp = add("steer", cmd_steer, "operator steering: add TEXT / list / remove ID")
+    sp.add_argument("action", choices=["add", "list", "remove"]); sp.add_argument("text", nargs="*")
+    sp.add_argument("--plain", action="store_true")
+
+    sp = add("exp", cmd_exp, "sandboxed Python experiments: run FILE [--note ID] / show ID")
+    sp.add_argument("action", choices=["run", "show"]); sp.add_argument("file", nargs="?")
+    sp.add_argument("--id", type=int); sp.add_argument("--note", type=int)
+    sp.add_argument("--timeout", type=int); sp.add_argument("--mem", type=int)
 
     add("release-all", cmd_release_all, "drop every claim held by this agent")
 

@@ -117,6 +117,22 @@ EOF
 
 MODEL_ARGS=()
 [[ -n "${CG_MODEL:-}" ]] && MODEL_ARGS+=(--model "$CG_MODEL")
+PLAYBOOK_DIR="${CG_PLAYBOOK_DIR:-$ROOT/agents}"   # an isolated project carries its own copy
+# Blind runs: CG_NO_WEB=1 removes web tools for every role; CG_DENY_PATHS (colon-separated)
+# denies reading/searching those paths (e.g. the main repo and ~/.claude).
+SETTINGS_ARGS=()
+if [[ -n "${CG_DENY_PATHS:-}" ]]; then
+  SETTINGS_ARGS=(--settings "$(python3 - "$CG_DENY_PATHS" <<'PYEOF'
+import json, sys
+rules = []
+for p in filter(None, sys.argv[1].split(":")):
+    p = p.rstrip("/")
+    for tool in ("Read", "Grep", "Glob", "Edit", "Write"):
+        rules += [f"{tool}(/{p}/**)", f"{tool}(/{p})"]
+print(json.dumps({"permissions": {"deny": rules}}))
+PYEOF
+)")
+fi
 [[ -n "${CG_SESSION_BUDGET_USD:-}" ]] && MODEL_ARGS+=(--max-budget-usd "$CG_SESSION_BUDGET_USD")
 
 stamp() { date -Is; }
@@ -138,8 +154,8 @@ run_agent() {
   local role_token="${2:-prover}" role role_model=""
   role="${role_token%%@*}"; [[ "$role_token" == *@* ]] && role_model="${role_token#*@}"
   local out="$scratch/.last_session.out" backoff=0 start end rc decision wait reason
-  local esc esc_id esc_prompt esc_note
-  local -a model_args
+  local esc esc_id esc_prompt esc_note brief brief_id brief_prompt steer_text
+  local -a model_args tools extra
   mkdir -p "$scratch"
   while (( $(date +%s) < DEADLINE )); do
     if cap_reached; then
@@ -170,26 +186,57 @@ run_agent() {
       fi
     elif [[ "$role" == skeptic ]]; then
       :   # skeptics may attack any open card, claimed or not
+    elif [[ "$role" == explorer ]]; then
+      # explorers work under a brief (their own, else the best open one); none left: wait
+      brief=$("$CG" --agent "$name" brief take --json 2>>"$log" || true)
+      if [[ -z "$brief" || "$brief" == "no open briefs" ]]; then sleep_until_deadline_or 120; continue; fi
+    elif [[ "$role" == referee ]]; then
+      if "$CG" --agent "$name" note needs-referee 2>/dev/null | grep -q "nothing awaits"; then
+        sleep_until_deadline_or 120; continue
+      fi
+    elif [[ "$role" == coordinator || "$role" == literature ]]; then
+      :   # always has work: planning, re-planning, literature
     elif "$CG" frontier --limit 1 2>/dev/null | grep -q "frontier is empty"; then
       # Every open card is claimed by someone else: wait instead of starting idle sessions.
       sleep_until_deadline_or 60; continue
     fi
-    echo "[$(stamp)] session start${esc_id:+ (escalation #$esc_id: ${model_args[1]})}" >> "$log"
+    brief_id=""; brief_prompt=""
+    if [[ "$role" == explorer && -n "$brief" ]]; then
+      brief_id=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["id"])' "$brief")
+      brief_prompt="Your brief is #$brief_id (read it with ./cg brief show $brief_id). Tag every note you write with --brief $brief_id. "
+    fi
+    steer_text=$("$CG" steer list --plain 2>/dev/null || true)
+    echo "[$(stamp)] session start${esc_id:+ (escalation #$esc_id: ${model_args[1]})}${brief_id:+ (brief #$brief_id)}" >> "$log"
     # Agents may only run ./cg, so they cannot echo env vars: state identity in the prompt too.
-    local role_line=""
-    [[ -z "$esc_id" ]] && role_line="Your role in this swarm is $role: follow the section \"Role: $role\" in SOLVER.md. "
-    local prompt="${esc_prompt}You are agent \"$name\"; your scratch directory is $scratch. Read $ROOT/agents/SOLVER.md and follow its loop. ${role_line} First check your scratch directory for drafts left by your previous sessions (a session can be cut off by a usage limit) and resume any that still matter. Work until the frontier is empty or your budget is nearly spent, then release your claims and post a summary."
+    local role_line="" playbook="$PLAYBOOK_DIR/SOLVER.md and follow its loop"
+    if [[ " explorer referee coordinator literature " == *" $role "* ]]; then
+      playbook="$PLAYBOOK_DIR/DISCOVERY.md (and $PLAYBOOK_DIR/SOLVER.md for the card-graph rules)"
+      role_line="Your role in this swarm is $role: follow the section \"Role: $role\" in DISCOVERY.md. ${brief_prompt}"
+    elif [[ -z "$esc_id" ]]; then
+      role_line="Your role in this swarm is $role: follow the section \"Role: $role\" in SOLVER.md. "
+    fi
+    local steer_line=""
+    [[ -n "$steer_text" ]] && steer_line="Operator steering (follow it): ${steer_text//$'\n'/ } "
+    local prompt="${esc_prompt}${steer_line}You are agent \"$name\"; your scratch directory is $scratch. Read ${playbook}. ${role_line} First check your scratch directory for drafts left by your previous sessions (a session can be cut off by a usage limit) and resume any that still matter. Work until the frontier is empty or your budget is nearly spent, then release your claims and post a summary."
     start=$(date +%s.%N)
-    if CG_AGENT="$name" CG_SCRATCH="$scratch" CLAUDE_CODE_RETRY_WATCHDOG=1 "$CLAUDE" -p "$prompt" \
+    tools=("Bash(./cg:*)" "Read" "Write" "Edit" "Grep" "Glob"); extra=()
+    if [[ "${CG_NO_WEB:-0}" == 1 ]]; then
+      extra=(--disallowedTools WebSearch WebFetch)
+    elif [[ " explorer referee coordinator " != *" $role "* ]]; then
+      tools+=("WebSearch" "WebFetch")     # discovery: only the literature role searches the web
+    fi
+    if CG_AGENT="$name" CG_ROLE="$role" CG_SCRATCH="$scratch" CLAUDE_CODE_RETRY_WATCHDOG=1 "$CLAUDE" -p "$prompt" \
          ${model_args[@]+"${model_args[@]}"} \
+         ${SETTINGS_ARGS[@]+"${SETTINGS_ARGS[@]}"} \
          --output-format json \
          --permission-mode acceptEdits \
-         --allowedTools "Bash(./cg:*)" "Read" "Write" "Edit" "Grep" "Glob" "WebSearch" "WebFetch" \
+         --allowedTools "${tools[@]}" \
+         ${extra[@]+"${extra[@]}"} \
          > "$out" 2>&1; then rc=0; else rc=$?; fi
     end=$(date +%s.%N)
     # Record tokens (attributed to the problems this session touched) before releasing claims.
     "$CG" --agent "$name" record-session --run "$RUN_ID" --start "$start" --end "$end" --exit "$rc" \
-      --output "$out" >> "$log" 2>&1 || echo "[$(stamp)] could not record session usage" >> "$log"
+      --output "$out" ${brief_id:+--brief "$brief_id"} >> "$log" 2>&1 || echo "[$(stamp)] could not record session usage" >> "$log"
     echo "[$(stamp)] session end (exit $rc, $(printf '%.0f' "$(echo "$end - $start" | bc)")s)" >> "$log"
     esc_note=""
     if [[ -n "$esc_id" ]]; then
@@ -208,7 +255,12 @@ run_agent() {
       "$CG" --agent "$name" post "pausing ${wait}s: $reason" >/dev/null 2>&1 || true
       sleep_until_deadline_or "$wait"
     else
-      [[ "$role" == skeptic ]] && sleep_until_deadline_or 120 || sleep 5   # skeptics pace themselves
+      case "$role" in                         # some roles pace themselves
+        skeptic) sleep_until_deadline_or 120 ;;
+        coordinator) sleep_until_deadline_or "${CG_COORDINATOR_PACE_S:-600}" ;;
+        literature) sleep_until_deadline_or 300 ;;
+        *) sleep 5 ;;
+      esac
     fi
   done
 }

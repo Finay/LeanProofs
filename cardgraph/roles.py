@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import sys
 
-ROLES = ("prover", "reviewer", "skeptic", "planner")
+ROLES = ("prover", "reviewer", "skeptic", "planner",
+         # discovery roles (docs/discovery-mode.md, agents/DISCOVERY.md)
+         "explorer", "referee", "coordinator", "literature")
+DISCOVERY_ROLES = ("explorer", "referee", "coordinator", "literature")
 
 
 def default_roles(n: int) -> list[str]:

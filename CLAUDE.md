@@ -93,6 +93,20 @@ python3 -m pytest tests/test_cardgraph.py::test_sketch_and_propagation   # one t
 - **R9:** the corresponding prompt rules are in `agents/SOLVER.md`.
 - **R10, metrics:** `cardgraph/metrics.py` / `cg metrics` / the dashboard's root detail panel report time to proved, tree size, depth and sketches, failed verifications and checks, stalls, escalations, tokens per accepted proof, and proved cards unused by the assembled tree.
 
+**Discovery layer** (`docs/discovery-mode.md`; playbook `agents/DISCOVERY.md`). This is for targets without a known proof.
+- *Notes:* `cardgraph/discovery.py` holds the informal notes (`notes`, `note_history`, `note_links`), versioned so an edit bumps `revision`.
+- *Blind refereeing:* `referee_reports`. On the current revision, a referee sees others' reports only after filing its own (`visible_reports`; the role comes from `CG_ROLE`). A note is `refereed` with `referee_quorum` passes from distinct non-authors and no `fatal`.
+- *Dead ends:* refutations need evidence and feed the dead-end ledger (`cg note dead-ends`).
+- *Briefs:* explorers take briefs (`briefs`), and spend is tracked through `sessions.brief_id`. A brief is retired automatically when its budget is spent.
+- *Steering:* `cg steer` messages are prepended to every prompt.
+- *Promotion gate:* `discovery.promote` requires a refereed sketch and a proved `risky-card`.
+- *Experiments:* `cardgraph/sandbox.py` (`cg exp run`) runs Python in bubblewrap. All namespaces are unshared (so no network), system dirs are read-only, there is no /home, and `prlimit` caps CPU and memory. `tests/test_discovery.py` checks the isolation.
+- *Launcher:* `swarm.sh` handles the roles `explorer` (gated on a brief), `referee` (gated on `note needs-referee`), `coordinator` (paced by `CG_COORDINATOR_PACE_S`) and `literature`. Its options:
+  - `CG_PLAYBOOK_DIR` (local playbooks);
+  - `CG_NO_WEB=1` (no web tools for any role; otherwise only `literature` gets the web in discovery);
+  - `CG_DENY_PATHS` (Claude Code `permissions.deny` for Read/Grep/Glob/Edit/Write).
+- *Blind runs:* `scripts/blind_setup.py DIR` builds an isolated project outside the repo with a `./cg` wrapper setting `CG_FILE_JAIL=1`, so `cg` refuses files outside the project. It also records a model recall probe and the blindness settings in `DIR/.cg/blind.json`. The blinded MST target is `problems/blind_o_alpha/` (o(m·α) comparison complexity, with minimal definitions that leave out the KPS-specific notions).
+
 **Backfilling usage.** `cg import-usage` reads Claude Code's local transcripts (`~/.claude/projects/<project path with non-alphanumerics as ->/*.jsonl`) of swarm sessions (first prompt mentions `agents/SOLVER.md`). It sums `usage` over distinct response ids, which matched the JSON totals exactly when checked. It groups sessions into `imported-…` runs by start-time gaps, and skips transcripts already recorded (`sessions.transcript`). Early prompts didn't name the agent, so it infers the agent: the unique submitter in the session's window first, then excluding agents busy in overlapping sessions, otherwise `agent-?`. Transcripts have no cost, so imported sessions have cost 0.
 
 **Model escalation (`cardgraph/escalation.py`).** An agent stuck on a card can ask for one session on a stronger model (`escalation_model`, default `claude-fable-5-2`) with `cg escalate CARD --reason`.

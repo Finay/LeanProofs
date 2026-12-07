@@ -122,6 +122,79 @@ CREATE TABLE IF NOT EXISTS checks (             -- `cg check` outcomes per card 
   created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS checks_card ON checks(card_id, ok);
+-- ----------------------------------------------------- discovery layer (docs/discovery-mode.md)
+CREATE TABLE IF NOT EXISTS notes (              -- informal claims, arguments, evidence, dead ends
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,                            -- idea | conjecture | lemma-sketch | proof-sketch | counterexample | dead-end | survey
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',           -- open | supported | refereed | refuted | superseded | promoted
+  revision INTEGER NOT NULL DEFAULT 1,
+  author TEXT NOT NULL,
+  brief_id INTEGER REFERENCES briefs(id),
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL,
+  status_reason TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS note_history (       -- every earlier revision of a note
+  note_id INTEGER NOT NULL REFERENCES notes(id),
+  revision INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  author TEXT NOT NULL,
+  at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS note_links (         -- parent notes, linked cards, evidence
+  note_id INTEGER NOT NULL REFERENCES notes(id),
+  kind TEXT NOT NULL,                            -- parent | card | experiment | risky-card
+  target TEXT NOT NULL,
+  PRIMARY KEY (note_id, kind, target)
+);
+CREATE TABLE IF NOT EXISTS referee_reports (    -- blind: a referee can't read others' reports on the same revision
+  id INTEGER PRIMARY KEY,
+  note_id INTEGER NOT NULL REFERENCES notes(id),
+  revision INTEGER NOT NULL,
+  referee TEXT NOT NULL,
+  joint TEXT NOT NULL,                           -- the step attacked
+  verdict TEXT NOT NULL,                         -- pass | gap | fatal
+  body TEXT NOT NULL,
+  created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS briefs (             -- research directions assigned to explorers
+  id INTEGER PRIMARY KEY,
+  title TEXT NOT NULL,
+  direction TEXT NOT NULL,
+  rationale TEXT NOT NULL,
+  control TEXT NOT NULL,                         -- a nearby setting where the method must fail
+  kill TEXT NOT NULL,                            -- when to give up
+  forecast REAL NOT NULL,                        -- coordinator's probability of success
+  token_budget INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',           -- open | taken | succeeded | retired
+  author TEXT NOT NULL,
+  taken_by TEXT,
+  created_at REAL NOT NULL,
+  closed_at REAL,
+  outcome TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS steers (             -- operator steering, prepended to every prompt
+  id INTEGER PRIMARY KEY,
+  body TEXT NOT NULL,
+  author TEXT NOT NULL,
+  created_at REAL NOT NULL,
+  removed_at REAL
+);
+CREATE TABLE IF NOT EXISTS experiments (        -- sandboxed computations (cg exp run)
+  id INTEGER PRIMARY KEY,
+  agent TEXT NOT NULL,
+  note_id INTEGER REFERENCES notes(id),
+  script TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  exit_code INTEGER NOT NULL,
+  stdout TEXT NOT NULL,
+  stderr TEXT NOT NULL,
+  wall_s REAL NOT NULL,
+  created_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS posts (
   id INTEGER PRIMARY KEY,
   agent TEXT NOT NULL,
@@ -173,6 +246,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if _add_column(conn, "cards", "approved_at", "approved_at REAL"):
         conn.execute("UPDATE cards SET approved_at=created_at WHERE is_root=1")  # roots that predate the gate
     _add_column(conn, "sessions", "model", "model TEXT NOT NULL DEFAULT ''")
+    _add_column(conn, "sessions", "brief_id", "brief_id INTEGER")   # explorer session spent on a brief
     _add_column(conn, "sessions", "transcript",
                 # Claude Code session id when imported from a local transcript (cg import-usage)
                 "transcript TEXT")

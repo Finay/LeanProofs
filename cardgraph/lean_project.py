@@ -47,6 +47,10 @@ class Config:
     escalation_min_budget_frac: float = 0.25  # grant only while this fraction of the run's token cap remains
     escalation_max_per_run: int = 10
     escalation_max_per_card: int = 1
+    # Discovery layer (docs/discovery-mode.md)
+    referee_quorum: int = 2                 # passing blind reports needed for `refereed`
+    experiment_timeout_s: int = 300
+    experiment_mem_mb: int = 4096
 
     @property
     def state(self) -> Path:
