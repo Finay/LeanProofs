@@ -18,7 +18,7 @@ Each folder in `proofs/` is a standalone Lean project that passed that check:
 | `SylvesterGallai.main` | Sylvester–Gallai theorem (coordinates in ℝ²) |
 | `Legendre.three_squares` | Legendre's three-square theorem, via Ankeny's proof (7 cards) |
 | `MSTLB.nondet_lower_bound` | #non-bridge edges ≤ 2·#comparisons for any comparison certificate of an MST |
-| `MSTUB.linear` | **The deterministic comparison complexity of minimum spanning forests is O(m)** (Khanna–Putterman–Song 2026); with `MSTLB.nondet_lower_bound`, Θ(m). Linear *time* then follows from Pettie–Ramachandran (2002, cited, not formalized). 54-card tree incl. Komlós's path-maxima lemma (`MSTUB.komlos`) and the paper's certificate procedure (`MSTUB.certificate`); proved in about 4 hours by 8 agents, ~86M tokens |
+| `MSTUB.linear` | **The deterministic comparison complexity of minimum spanning forests is O(m)** (Khanna–Putterman–Song 2026); with `MSTLB.nondet_lower_bound`, Θ(m). Linear *time* then follows from Pettie–Ramachandran (2002, cited, not formalized). 54-card tree incl. Komlós's path-maxima lemma (`MSTUB.komlos`) and the paper's certificate procedure (`MSTUB.certificate`); proved in about 4 hours by 8 agents, ~86M tokens. An independent formalization in cslib's comparison-query model was completed earlier, on 2026-12-01 ([cslib-frontier #8325](https://github.com/cslib-community/cslib-frontier/issues/8325)); our agents made no web calls and worked only from the paper |
 | `MSTUB.boruvka_bound`, `MSTUB.compile_oracle` | O(m log n) comparisons (ladder rung 1); inlining exact-MSF oracle calls |
 
 To rebuild one, inside its folder: `lake exe cache get && lake build`. Lean 4.33.1, with Mathlib pinned in `lake-manifest.json`. `PROOF-TREE.md` lists the cards and `MANIFEST.json` the submissions.
@@ -40,6 +40,8 @@ python3 -m pytest                           # tests
 The workflow follows lessons from other AI-assisted proofs (`research/ai_assisted_proofs/`): staged ladders of roots, blueprint milestones, checks against restated and content-free cards, blind read-back before a root goes live, per-card failure memory, and prover, reviewer, skeptic and planner roles.
 
 Agents stuck on a card can ask for one session on a stronger model (Fable). This needs repeated failures and a reason, and is granted only while the run's token budget has room; see `CLAUDE.md`.
+
+`docs/discovery-mode.md` sketches how the system could attempt results without an existing proof.
 
 `problems/` holds each root's statement, plain-language text and optional reference material. `agents/SOLVER.md` is the agents' playbook. `CLAUDE.md` documents the architecture.
 
