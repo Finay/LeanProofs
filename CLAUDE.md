@@ -55,6 +55,11 @@ python3 -m pytest tests/test_cardgraph.py::test_sketch_and_propagation   # one t
   - `#cg_assert_axioms`: allows only propext, Classical.choice and Quot.sound.
 
   It is copied into the mirror on `init`, so after editing it run `./cg init` (it re-scaffolds) or `./cg sync-mirror`.
+- **Assembly environment:** each proof was verified against its children's *statements*, but in the assembled project it also sees their proof files and everything they import. Two consequences:
+  - `solution_module` only renames `theorem solution` to `CGSol.S_<slug>.solution`. Wrapping the file in a namespace broke its own `namespace`/`open` lines (`open MSTUB` opened `CGSol.S_x.MSTUB`).
+  - `assemble_and_build` handles failures. A failing file gets `attribute [-instance]/[-simp]` for the modules it sees only in the assembled tree. `_closures` compares the verifier and assembled import closures, and `#cg_module_attrs` lists a module's instances and simp lemmas; this mirrors the FLT release's preambles. A helper-name clash triggers namespace-wrapping of just that file. Both loop until the build passes.
+
+  The deterministic-MST tree needed this: a leaked `Monad DTree` instance made the Komlós proof's own `bind` ambiguous. Lean prints `info` messages without a file:line prefix, and lake prints `error: path:l:c:`, so parse accordingly.
 - **`assemble.py`** builds the end-to-end gate. A Proved root is only a claim, because each card was checked against sorry'd children. `assemble` picks one fully proved submission per card (fewest children first) and writes the FLT-release layout:
   - `Theorems/Thm_<slug>.lean`, closed by `cg_exact_reverting @_root_.CGSol.S_<slug>.solution`
   - `Solutions/S_<slug>.lean`, the submission wrapped in `namespace CGSol.S_<slug>`

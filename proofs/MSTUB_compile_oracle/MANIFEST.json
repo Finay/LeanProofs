@@ -1,0 +1,17 @@
+{
+  "root": "MSTUB.compile_oracle",
+  "cards": {
+    "MSTUB.compile_oracle": {
+      "submission": 17,
+      "agent": "agent-1",
+      "children": [
+        "MSTUB.msf_unique"
+      ]
+    },
+    "MSTUB.msf_unique": {
+      "submission": 21,
+      "agent": "agent-1",
+      "children": []
+    }
+  }
+}

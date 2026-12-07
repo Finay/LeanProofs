@@ -1,0 +1,50 @@
+{
+  "root": "MSTUB.komlos",
+  "cards": {
+    "MSTUB.komlos": {
+      "submission": 34,
+      "agent": "agent-2",
+      "children": [
+        "MSTUB.boruvka_hierarchy_pos",
+        "MSTUB.chain_max"
+      ]
+    },
+    "MSTUB.chain_max": {
+      "submission": 36,
+      "agent": "agent-5",
+      "children": []
+    },
+    "MSTUB.boruvka_hierarchy_pos": {
+      "submission": 39,
+      "agent": "agent-2",
+      "children": [
+        "MSTUB.bseq_levels",
+        "MSTUB.bseq_pathmax",
+        "MSTUB.bseq_tree"
+      ]
+    },
+    "MSTUB.bseq_tree": {
+      "submission": 50,
+      "agent": "agent-2",
+      "children": [
+        "MSTUB.bseq_levels",
+        "MSTUB.forest_cross_count"
+      ]
+    },
+    "MSTUB.forest_cross_count": {
+      "submission": 53,
+      "agent": "agent-2",
+      "children": []
+    },
+    "MSTUB.bseq_levels": {
+      "submission": 41,
+      "agent": "agent-2",
+      "children": []
+    },
+    "MSTUB.bseq_pathmax": {
+      "submission": 46,
+      "agent": "agent-2",
+      "children": []
+    }
+  }
+}

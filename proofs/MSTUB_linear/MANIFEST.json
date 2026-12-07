@@ -1,0 +1,303 @@
+{
+  "root": "MSTUB.linear",
+  "cards": {
+    "MSTUB.linear": {
+      "submission": 33,
+      "agent": "agent-8",
+      "children": [
+        "MSTUB.compile_oracle",
+        "MSTUB.reduce_step"
+      ]
+    },
+    "MSTUB.reduce_step": {
+      "submission": 40,
+      "agent": "agent-4",
+      "children": [
+        "MSTUB.boruvka_phases",
+        "MSTUB.certificate",
+        "MSTUB.contract_msf",
+        "MSTUB.filter_msf",
+        "MSTUB.unsupported_tree"
+      ]
+    },
+    "MSTUB.unsupported_tree": {
+      "submission": 48,
+      "agent": "agent-3",
+      "children": [
+        "MSTUB.komlos"
+      ]
+    },
+    "MSTUB.komlos": {
+      "submission": 34,
+      "agent": "agent-2",
+      "children": [
+        "MSTUB.boruvka_hierarchy_pos",
+        "MSTUB.chain_max"
+      ]
+    },
+    "MSTUB.chain_max": {
+      "submission": 36,
+      "agent": "agent-5",
+      "children": []
+    },
+    "MSTUB.boruvka_hierarchy_pos": {
+      "submission": 39,
+      "agent": "agent-2",
+      "children": [
+        "MSTUB.bseq_levels",
+        "MSTUB.bseq_pathmax",
+        "MSTUB.bseq_tree"
+      ]
+    },
+    "MSTUB.bseq_tree": {
+      "submission": 50,
+      "agent": "agent-2",
+      "children": [
+        "MSTUB.bseq_levels",
+        "MSTUB.forest_cross_count"
+      ]
+    },
+    "MSTUB.forest_cross_count": {
+      "submission": 53,
+      "agent": "agent-2",
+      "children": []
+    },
+    "MSTUB.bseq_levels": {
+      "submission": 41,
+      "agent": "agent-2",
+      "children": []
+    },
+    "MSTUB.bseq_pathmax": {
+      "submission": 46,
+      "agent": "agent-2",
+      "children": []
+    },
+    "MSTUB.filter_msf": {
+      "submission": 42,
+      "agent": "agent-4",
+      "children": [
+        "MSTUB.kruskal_greedy",
+        "MSTUB.msf_of_supported",
+        "MSTUB.msf_threshold_conn",
+        "MSTUB.sort_tree"
+      ]
+    },
+    "MSTUB.sort_tree": {
+      "submission": 28,
+      "agent": "agent-4",
+      "children": []
+    },
+    "MSTUB.msf_threshold_conn": {
+      "submission": 24,
+      "agent": "agent-3",
+      "children": []
+    },
+    "MSTUB.msf_of_supported": {
+      "submission": 23,
+      "agent": "agent-2",
+      "children": []
+    },
+    "MSTUB.kruskal_greedy": {
+      "submission": 19,
+      "agent": "agent-3",
+      "children": []
+    },
+    "MSTUB.contract_msf": {
+      "submission": 47,
+      "agent": "agent-4",
+      "children": [
+        "MSTUB.kruskal_greedy",
+        "MSTUB.msf_of_supported",
+        "MSTUB.msf_threshold_conn",
+        "MSTUB.msf_unique",
+        "MSTUB.sort_tree"
+      ]
+    },
+    "MSTUB.msf_unique": {
+      "submission": 21,
+      "agent": "agent-1",
+      "children": []
+    },
+    "MSTUB.certificate": {
+      "submission": 57,
+      "agent": "agent-8",
+      "children": [
+        "MSTUB.cert_level",
+        "MSTUB.msf_threshold_conn"
+      ]
+    },
+    "MSTUB.cert_level": {
+      "submission": 62,
+      "agent": "agent-1",
+      "children": [
+        "MSTUB.cert_level_run"
+      ]
+    },
+    "MSTUB.cert_level_run": {
+      "submission": 73,
+      "agent": "agent-2",
+      "children": [
+        "MSTUB.batch_step",
+        "MSTUB.certprog_accounting",
+        "MSTUB.certprog_errors",
+        "MSTUB.certprog_invariants",
+        "MSTUB.estimate_prefs",
+        "MSTUB.rescan_tree",
+        "MSTUB.schedule_bad_count",
+        "MSTUB.sum_size_half"
+      ]
+    },
+    "MSTUB.sum_size_half": {
+      "submission": 68,
+      "agent": "agent-2",
+      "children": []
+    },
+    "MSTUB.schedule_bad_count": {
+      "submission": 65,
+      "agent": "agent-5",
+      "children": [
+        "MSTUB.bad_rounds_card",
+        "MSTUB.good_schedule",
+        "MSTUB.pref_patterns",
+        "MSTUB.round_state_count"
+      ]
+    },
+    "MSTUB.round_state_count": {
+      "submission": 54,
+      "agent": "agent-4",
+      "children": [
+        "MSTUB.log_choose_le",
+        "MSTUB.sum_log_le_sqrt"
+      ]
+    },
+    "MSTUB.sum_log_le_sqrt": {
+      "submission": 22,
+      "agent": "agent-4",
+      "children": []
+    },
+    "MSTUB.log_choose_le": {
+      "submission": 20,
+      "agent": "agent-4",
+      "children": []
+    },
+    "MSTUB.pref_patterns": {
+      "submission": 35,
+      "agent": "agent-1",
+      "children": []
+    },
+    "MSTUB.good_schedule": {
+      "submission": 29,
+      "agent": "agent-3",
+      "children": []
+    },
+    "MSTUB.bad_rounds_card": {
+      "submission": 51,
+      "agent": "agent-4",
+      "children": []
+    },
+    "MSTUB.rescan_tree": {
+      "submission": 64,
+      "agent": "agent-4",
+      "children": []
+    },
+    "MSTUB.estimate_prefs": {
+      "submission": 59,
+      "agent": "agent-2",
+      "children": [
+        "MSTUB.distinguishing_set",
+        "MSTUB.komlos",
+        "MSTUB.log_choose_le",
+        "MSTUB.pref_patterns"
+      ]
+    },
+    "MSTUB.distinguishing_set": {
+      "submission": 32,
+      "agent": "agent-2",
+      "children": []
+    },
+    "MSTUB.certprog_invariants": {
+      "submission": 70,
+      "agent": "agent-3",
+      "children": [
+        "MSTUB.kruskal_greedy",
+        "MSTUB.msf_of_supported",
+        "MSTUB.msf_threshold_conn",
+        "MSTUB.sort_tree"
+      ]
+    },
+    "MSTUB.certprog_errors": {
+      "submission": 71,
+      "agent": "agent-4",
+      "children": [
+        "MSTUB.certprog_invariants",
+        "MSTUB.good_round_supported",
+        "MSTUB.kruskal_greedy",
+        "MSTUB.lift_support",
+        "MSTUB.msf_of_supported",
+        "MSTUB.msf_threshold_conn",
+        "MSTUB.sort_tree"
+      ]
+    },
+    "MSTUB.lift_support": {
+      "submission": 45,
+      "agent": "agent-1",
+      "children": []
+    },
+    "MSTUB.good_round_supported": {
+      "submission": 52,
+      "agent": "agent-1",
+      "children": []
+    },
+    "MSTUB.certprog_accounting": {
+      "submission": 69,
+      "agent": "agent-5",
+      "children": []
+    },
+    "MSTUB.batch_step": {
+      "submission": 55,
+      "agent": "agent-1",
+      "children": [
+        "MSTUB.batch_guarantee",
+        "MSTUB.portal_cover",
+        "MSTUB.select_admissible_rej",
+        "MSTUB.sum_log_le_sqrt"
+      ]
+    },
+    "MSTUB.select_admissible_rej": {
+      "submission": 58,
+      "agent": "agent-3",
+      "children": [
+        "MSTUB.select_linear"
+      ]
+    },
+    "MSTUB.select_linear": {
+      "submission": 38,
+      "agent": "agent-3",
+      "children": [
+        "MSTUB.sort_tree"
+      ]
+    },
+    "MSTUB.portal_cover": {
+      "submission": 26,
+      "agent": "agent-2",
+      "children": []
+    },
+    "MSTUB.batch_guarantee": {
+      "submission": 44,
+      "agent": "agent-1",
+      "children": []
+    },
+    "MSTUB.boruvka_phases": {
+      "submission": 49,
+      "agent": "agent-1",
+      "children": []
+    },
+    "MSTUB.compile_oracle": {
+      "submission": 17,
+      "agent": "agent-1",
+      "children": [
+        "MSTUB.msf_unique"
+      ]
+    }
+  }
+}

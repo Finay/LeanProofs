@@ -1,0 +1,35 @@
+{
+  "root": "MSTUB.boruvka_bound",
+  "cards": {
+    "MSTUB.boruvka_bound": {
+      "submission": 18,
+      "agent": "agent-2",
+      "children": [
+        "MSTUB.kruskal_greedy",
+        "MSTUB.msf_of_supported",
+        "MSTUB.parallel_min_tree",
+        "MSTUB.sort_tree"
+      ]
+    },
+    "MSTUB.sort_tree": {
+      "submission": 28,
+      "agent": "agent-4",
+      "children": []
+    },
+    "MSTUB.parallel_min_tree": {
+      "submission": 25,
+      "agent": "agent-1",
+      "children": []
+    },
+    "MSTUB.msf_of_supported": {
+      "submission": 23,
+      "agent": "agent-2",
+      "children": []
+    },
+    "MSTUB.kruskal_greedy": {
+      "submission": 19,
+      "agent": "agent-3",
+      "children": []
+    }
+  }
+}

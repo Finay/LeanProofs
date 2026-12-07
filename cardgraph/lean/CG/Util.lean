@@ -79,3 +79,20 @@ elab "#cg_not_restatement " child:ident parent:ident : command => liftTermElabM 
     throwError m!"CG_RESTATEMENT: `{child.getId}` states exactly `{parent.getId}`"
   else
     logInfo m!"CG_NOT_RESTATEMENT {child.getId}"
+
+/- `#cg_module_attrs M` lists the instances and simp lemmas declared in the imported module `M`
+(as CG_INSTANCES [...] / CG_SIMPS [...]). Assembly uses it to switch off, in each proof file,
+the instances and simp lemmas of modules that file did not see when it was verified. -/
+open Lean Elab Command Meta in
+elab "#cg_module_attrs " m:ident : command => liftTermElabM do
+  let env ← getEnv
+  let some idx := env.getModuleIdx? m.getId | throwError m!"module {m.getId} is not imported"
+  let simps ← getSimpTheorems
+  let mut insts : Array Name := #[]
+  let mut ss : Array Name := #[]
+  for (n, _) in env.constants.map₁.toList do
+    if env.getModuleIdxFor? n == some idx && !n.isInternal then
+      if ← isInstance n then insts := insts.push n
+      if simps.isLemma (.decl n) then ss := ss.push n
+  logInfo m!"CG_INSTANCES {insts.toList}"
+  logInfo m!"CG_SIMPS {ss.toList}"

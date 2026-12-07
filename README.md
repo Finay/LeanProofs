@@ -18,6 +18,8 @@ Each folder in `proofs/` is a standalone Lean project that passed that check:
 | `SylvesterGallai.main` | Sylvester–Gallai theorem (coordinates in ℝ²) |
 | `Legendre.three_squares` | Legendre's three-square theorem, via Ankeny's proof (7 cards) |
 | `MSTLB.nondet_lower_bound` | #non-bridge edges ≤ 2·#comparisons for any comparison certificate of an MST |
+| `MSTUB.linear` | **The deterministic comparison complexity of minimum spanning forests is O(m)** (Khanna–Putterman–Song 2026); with `MSTLB.nondet_lower_bound`, Θ(m). Linear *time* then follows from Pettie–Ramachandran (2002, cited, not formalized). 54-card tree incl. Komlós's path-maxima lemma (`MSTUB.komlos`) and the paper's certificate procedure (`MSTUB.certificate`); proved in about 4 hours by 8 agents, ~86M tokens |
+| `MSTUB.boruvka_bound`, `MSTUB.compile_oracle` | O(m log n) comparisons (ladder rung 1); inlining exact-MSF oracle calls |
 
 To rebuild one, inside its folder: `lake exe cache get && lake build`. Lean 4.33.1, with Mathlib pinned in `lake-manifest.json`. `PROOF-TREE.md` lists the cards and `MANIFEST.json` the submissions.
 

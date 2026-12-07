@@ -76,7 +76,23 @@ def solution_module(source: str, slug: str, wrap: bool = False) -> str:
     return out
 
 
-def assemble(g: Graph, cfg: Config, root_name: str, out: Path, wrap: set[str] = frozenset()) -> dict:
+def _patch(src: str, attrs: tuple[list[str], list[str]] | None) -> str:
+    """Insert `attribute [-instance]/[-simp]` lines right after the import block."""
+    if not attrs or not (attrs[0] or attrs[1]):
+        return src
+    extra = []
+    if attrs[0]:
+        extra.append("attribute [-instance] " + " ".join(attrs[0]))
+    if attrs[1]:
+        extra.append("attribute [-simp] " + " ".join(attrs[1]))
+    lines = src.split("\n")
+    end = text.parse_header(src).end_line
+    return "\n".join(lines[:end] + ["", "-- cg assemble: switch off what this file did not see when verified"]
+                     + extra + lines[end:])
+
+
+def assemble(g: Graph, cfg: Config, root_name: str, out: Path, wrap: set[str] = frozenset(),
+             patches: dict | None = None) -> dict:
     chosen = choose_proofs(g, root_name)
     root = g.card(root_name)
     if out.exists():
@@ -98,10 +114,11 @@ def assemble(g: Graph, cfg: Config, root_name: str, out: Path, wrap: set[str] = 
         card = g.card_by_id(cid)
         slug = card["slug"]
         sub = sk["submission"]
+        patches = patches or {}
         (out / "Theorems" / f"Thm_{slug}.lean").write_text(
-            thm_module(card, ["CG.Util", f"Solutions.S_{slug}"]))
+            _patch(thm_module(card, ["CG.Util", f"Solutions.S_{slug}"]), patches.get(f"Theorems.Thm_{slug}")))
         (out / "Solutions" / f"S_{slug}.lean").write_text(
-            solution_module(sub["source"], slug, wrap=slug in wrap))
+            _patch(solution_module(sub["source"], slug, wrap=slug in wrap), patches.get(f"Solutions.S_{slug}")))
         manifest["cards"][card["name"]] = {
             "submission": sub["id"], "agent": sub["agent"],
             "children": [k["name"] for k in sk["children"]]}
@@ -155,23 +172,110 @@ def _reuse_mirror_packages(cfg: Config, out: Path) -> bool:
     return True
 
 
-DUPLICATE_RE = re.compile(r"Solutions/S_([A-Za-z0-9_']+)\.lean:\d+:\d+: error: .*(already been declared|already declared)")
+# lake prints `error: Solutions/S_x.lean:12:3: <message>` (Lean alone: `path:12:3: error: <message>`)
+DUPLICATE_RE = re.compile(r"Solutions/S_([A-Za-z0-9_']+)\.lean:\d+:\d+:(?: error:)? .*(already been declared|already declared)")
+
+
+FAILED_MODULE_RE = re.compile(r"(?:error: (Solutions/S_|Theorems/Thm_)([A-Za-z0-9_']+)\.lean:\d+:\d+:"
+                              r"|(Solutions/S_|Theorems/Thm_)([A-Za-z0-9_']+)\.lean:\d+:\d+: error)")
+# info messages from `lean` carry no file:line prefix; lists may wrap over several lines
+ATTR_RE = re.compile(r"CG_(INSTANCES|SIMPS) \[(.*?)\]", re.S)
+
+
+def _local_imports(src: str) -> list[str]:
+    return [m for m in text.parse_header(src).imports
+            if m.startswith(("Definitions.", "Theorems.", "Solutions."))]
+
+
+def _closures(g: Graph, chosen: dict[int, dict], module: str) -> tuple[set[str], set[str]]:
+    """(modules the file saw when verified, modules it sees in the assembled tree)."""
+    by_slug = {g.card_by_id(cid)["slug"]: (g.card_by_id(cid), sk["submission"]) for cid, sk in chosen.items()}
+    defs = {d["slug"]: d["code"] for d in g.q("SELECT slug, code FROM definitions")}
+
+    def deps(mod: str, assembled: bool) -> list[str]:
+        if mod.startswith("Definitions.Def_"):
+            return _local_imports(defs.get(mod[len("Definitions.Def_"):], ""))
+        if mod.startswith("Theorems.Thm_"):
+            slug = mod[len("Theorems.Thm_"):]
+            card = by_slug[slug][0] if slug in by_slug else g.card_by_slug(slug)
+            base = _local_imports(card["preamble"]) if card else []
+            return base + ([f"Solutions.S_{slug}"] if assembled and slug in by_slug else [])
+        if mod.startswith("Solutions.S_"):
+            slug = mod[len("Solutions.S_"):]
+            return _local_imports(by_slug[slug][1]["source"]) if slug in by_slug else []
+        return []
+
+    def closure(start: list[str], assembled: bool) -> set[str]:
+        seen, stack = set(), list(start)
+        while stack:
+            mod = stack.pop()
+            if mod not in seen:
+                seen.add(mod)
+                stack.extend(deps(mod, assembled))
+        return seen
+
+    if module.startswith("Solutions.S_"):
+        start = deps(module, True)
+        return closure(start, False), closure(start, True)
+    slug = module[len("Theorems.Thm_"):]
+    card = by_slug[slug][0]
+    pre = _local_imports(card["preamble"])
+    return closure(pre, False), closure(pre + [f"Solutions.S_{slug}"], True)
+
+
+def _module_attrs(cfg: Config, out: Path, modules: list[str]) -> tuple[list[str], list[str]]:
+    """Instances and simp lemmas declared in `modules` (which must already be built)."""
+    if not modules:
+        return [], []
+    probe = out / "CGProbe.lean"
+    probe.write_text("import CG.Util\n" + "".join(f"import {m}\n" for m in modules) + "\n"
+                     + "".join(f"#cg_module_attrs {m}\n" for m in modules))
+    runner = LakeRunner(out, timeout_s=cfg.timeout_s)
+    try:
+        ok, output = runner.run_file("CGProbe.lean")
+    finally:
+        probe.unlink(missing_ok=True)
+    insts, simps = [], []
+    for kind, names in ATTR_RE.findall(output):
+        names = [x.strip() for x in names.replace("\n", " ").split(",") if x.strip()]
+        names = [x for x in names if "_private" not in x and "«" not in x]
+        (insts if kind == "INSTANCES" else simps).extend(names)
+    return insts, simps
 
 
 def assemble_and_build(g: Graph, cfg: Config, root_name: str, out: Path, log=print) -> bool:
-    """Assemble and build; if helper names clash between solution files, wrap just those
-    files in a namespace and retry (a few times)."""
+    """Assemble and build the proved tree as one project.
+
+    In the verifier each proof was checked against its children's *statements*; in one
+    project it also sees their proof files and everything those import, so instances and
+    simp lemmas can leak in and change elaboration (e.g. an ambiguous `bind`). A file that
+    fails gets `attribute [-instance]/[-simp]` for the modules it newly sees (as in the FLT
+    release), and helper-name clashes get the namespace-wrap fallback; then rebuild."""
+    chosen = choose_proofs(g, root_name)
     wrap: set[str] = set()
-    for attempt in range(4):
-        assemble(g, cfg, root_name, out, wrap=wrap)
+    patches: dict[str, tuple[list[str], list[str]]] = {}
+    for attempt in range(10):
+        assemble(g, cfg, root_name, out, wrap=wrap, patches=patches)
         ok, output = _build(cfg, out, log)
         if ok:
+            if patches or wrap:
+                log(f"assembled with environment patches for {sorted(patches)} and wrapped {sorted(wrap)}")
             return True
         clashing = {slug for slug, _ in DUPLICATE_RE.findall(output)} - wrap
-        if not clashing:
+        if clashing:
+            log(f"name clash in {sorted(clashing)}; wrapping those files in a namespace")
+            wrap |= clashing
+            continue
+        failed = {("Solutions.S_" if (d1 or d2) == "Solutions/S_" else "Theorems.Thm_") + (s1 or s2)
+                  for d1, s1, d2, s2 in FAILED_MODULE_RE.findall(output)} - set(patches)
+        if not failed:
             return False
-        log(f"name clash in {sorted(clashing)}; retrying with those files wrapped in a namespace")
-        wrap |= clashing
+        for mod in sorted(failed):
+            verified, assembled = _closures(g, chosen, mod)
+            leaked = sorted(x for x in assembled - verified if x.startswith(("Definitions.", "Solutions.")))
+            patches[mod] = _module_attrs(cfg, out, leaked)
+            log(f"{mod}: sees {len(leaked)} module(s) it did not see when verified; switching off "
+                f"{len(patches[mod][0])} instance(s) and {len(patches[mod][1])} simp lemma(s) there")
     return False
 
 
