@@ -43,7 +43,7 @@ Your name, scratch directory and role are given in your prompt. Name and scratch
    Then record `./cg review CARD ok --comment "..."` or `./cg review CARD flag --comment "<counterexample or mismatch>"`. A flagged card is a disproof candidate.
 5. **Estimate, then attempt.** Before a long proof, post a size estimate (`./cg post --card CARD "estimate: ~N lines, about a session / several sessions"`). Then make one of these moves:
    - **Direct proof.** Write `$CG_SCRATCH/<slug>.lean`. Iterate with `./cg check FILE`, which compiles against the mirror and logs the pass/fail for the card. Then run `./cg verify CARD FILE --explain-file EXPL.md`.
-   - **Disproof.** The file proves `theorem solution : ¬ (∀ <binders>, <statement>)`, negating the whole quantified statement. Run `./cg verify CARD FILE --disprove`. A disproof may import definitions but not theorem cards.
+   - **Disproof.** The file proves `theorem solution : ¬ (∀ <binders>, <statement>)`, negating the whole quantified statement. Run `./cg verify CARD FILE --disprove`. A disproof may import definitions, and theorem cards that are already Proved (never Open ones), so a long disproof can be built from lemma cards proved first.
    - **Sketch.** Sketch first, prove second.
      - *When:* sketch if your planned proof has two or more independent major steps, if you expect more than about 150 lines of Lean or more than one session, or if the card has **milestones** (listed by `./cg show` and on the frontier).
      - *Milestones:* a card with milestones must be proved by a sketch that imports them; `./cg verify` refuses a one-file proof.

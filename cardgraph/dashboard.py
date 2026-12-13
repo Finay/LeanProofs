@@ -3,6 +3,7 @@
 GET /                 the page (dashboard.html)
 GET /api/state        roots with their trees, agents, recent feed, stats
 GET /api/card?name=X  full detail for one card
+GET /api/note?id=N    one discovery note with its referee reports, links and experiments
 
 Opens the database read-only per request, so it never blocks or alters the
 swarm. Agent state is derived from the swarm's log files and claims.
@@ -106,6 +107,11 @@ def _agents(cfg: Config, conn, now: float) -> list[dict]:
     if pidfile.exists():
         pids = [int(x) for x in pidfile.read_text().split() if x.strip().isdigit()]
     alive = {p for p in pids if Path(f"/proc/{p}").exists()}
+    roles = []
+    try:
+        roles = json.loads((cfg.state / "run.json").read_text()).get("roles") or []
+    except (OSError, ValueError):
+        pass
     out = []
     for i, log in enumerate(logs):
         name = log.stem
@@ -147,7 +153,8 @@ def _agents(cfg: Config, conn, now: float) -> list[dict]:
                                " c.id=e.card_id WHERE e.status='running' AND e.taken_by=?", (name,)).fetchone()
         except sqlite3.OperationalError:
             pass
-        out.append({"name": name, "state": state, "since": since, "detail": detail,
+        role = roles[i] if i < len(roles) else ""
+        out.append({"name": name, "role": role, "state": state, "since": since, "detail": detail,
                     "escalation": dict(esc) if esc else None,
                     "claims": claims, "submissions": subs["n"], "accepted": subs["ok"] or 0})
     return out
@@ -186,6 +193,54 @@ def _escalations(conn) -> list[dict]:
         return []
 
 
+def _discovery(conn) -> dict | None:
+    """Discovery-mode data: briefs, notes with their referee tallies on the current revision,
+    and recent referee reports. None for projects without notes or briefs."""
+    try:
+        if not conn.execute("SELECT 1 FROM notes UNION ALL SELECT 1 FROM briefs LIMIT 1").fetchone():
+            return None
+    except sqlite3.OperationalError:   # database from before the discovery layer
+        return None
+    spent = {r["brief_id"]: r["n"] for r in conn.execute(
+        "SELECT brief_id, SUM(input_tokens + cache_creation_tokens + cache_read_tokens + output_tokens) AS n"
+        " FROM sessions WHERE brief_id IS NOT NULL GROUP BY brief_id")}
+    briefs = [dict(b, spent=spent.get(b["id"], 0)) for b in conn.execute(
+        "SELECT id, title, forecast, token_budget, status, taken_by, author, created_at, closed_at, outcome"
+        " FROM briefs ORDER BY id")]
+    notes = [dict(n) for n in conn.execute(
+        "SELECT n.id, n.kind, n.title, n.status, n.revision, n.author, n.brief_id, n.created_at, n.updated_at,"
+        " (SELECT COUNT(*) FROM referee_reports r WHERE r.note_id=n.id AND r.revision=n.revision AND r.verdict='pass') AS passes,"
+        " (SELECT COUNT(*) FROM referee_reports r WHERE r.note_id=n.id AND r.revision=n.revision AND r.verdict='gap') AS gaps,"
+        " (SELECT COUNT(*) FROM referee_reports r WHERE r.note_id=n.id AND r.revision=n.revision AND r.verdict='fatal') AS fatals,"
+        " (SELECT COUNT(*) FROM experiments e WHERE e.note_id=n.id) AS experiments"
+        " FROM notes n ORDER BY n.id")]
+    reports = [dict(r) for r in conn.execute(
+        "SELECT r.id, r.note_id, r.revision, r.referee, r.joint, r.verdict, r.created_at, n.title"
+        " FROM referee_reports r JOIN notes n ON n.id=r.note_id ORDER BY r.id DESC LIMIT 40")]
+    n_exp = conn.execute("SELECT COUNT(*) FROM experiments").fetchone()[0]
+    return {"briefs": briefs, "notes": notes, "reports": reports, "experiments": n_exp}
+
+
+def note_detail(cfg: Config, nid: int) -> dict | None:
+    conn = _ro(cfg)
+    try:
+        n = conn.execute("SELECT * FROM notes WHERE id=?", (nid,)).fetchone()
+        if not n:
+            return None
+        reports = [dict(r) for r in conn.execute(
+            "SELECT referee, revision, joint, verdict, body, created_at FROM referee_reports WHERE note_id=?"
+            " ORDER BY id", (nid,))]
+        links = [dict(r) for r in conn.execute("SELECT kind, target FROM note_links WHERE note_id=?", (nid,))]
+        exps = [dict(r) for r in conn.execute(
+            "SELECT id, agent, exit_code, wall_s, substr(stdout, -600) AS tail, created_at FROM experiments"
+            " WHERE note_id=? ORDER BY id", (nid,))]
+        brief = conn.execute("SELECT id, title FROM briefs WHERE id=?", (n["brief_id"],)).fetchone() \
+            if n["brief_id"] else None
+        return dict(n, reports=reports, links=links, experiments=exps, brief=dict(brief) if brief else None)
+    finally:
+        conn.close()
+
+
 def state(cfg: Config) -> dict:
     now = time.time()
     conn = _ro(cfg)
@@ -204,7 +259,7 @@ def state(cfg: Config) -> dict:
             " FROM submissions s JOIN cards c ON c.id=s.card_id ORDER BY s.id DESC LIMIT 25")]
         return {"now": now, "roots": roots, "agents": _agents(cfg, conn, now),
                 "feed": feed, "submissions": recent, "tokens": _tokens(cfg, conn),
-                "escalations": _escalations(conn)}
+                "escalations": _escalations(conn), "discovery": _discovery(conn)}
     finally:
         conn.close()
 
@@ -265,6 +320,16 @@ def make_handler(cfg: Config):
                     d = card_detail(cfg, name)
                     if d is None:
                         self._send(404, b'{"error":"no such card"}', "application/json")
+                    else:
+                        self._send(200, json.dumps(d).encode(), "application/json")
+                elif url.path == "/api/note":
+                    try:
+                        nid = int(parse_qs(url.query).get("id", ["0"])[0])
+                    except ValueError:
+                        nid = 0
+                    d = note_detail(cfg, nid)
+                    if d is None:
+                        self._send(404, b'{"error":"no such note"}', "application/json")
                     else:
                         self._send(200, json.dumps(d).encode(), "application/json")
                 else:

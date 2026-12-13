@@ -169,6 +169,34 @@
   .feed h3 { margin-top: 2px; }
   .empty { color: var(--ink-3); font-size: 14px; padding: 16px; }
 
+  /* discovery mode: briefs and informal notes under the card tree */
+  .research { padding: 4px 6px 0 2px; }
+  .research h3 { margin: 22px 0 4px; }
+  .research .lead { font-size: 13px; color: var(--ink-3); margin: 0 0 8px; }
+  .brief { border-top: 1px solid var(--rule); padding: 8px 0 6px; font-size: 13px; }
+  .brief .bt { display: flex; gap: 10px; align-items: baseline; }
+  .brief .bt b { font-weight: 600; color: var(--ink); }
+  .brief .bm { color: var(--ink-3); margin-top: 2px; }
+  .brief .meter { display: inline-block; width: 70px; height: 4px; border-radius: 2px; background: var(--rule);
+    overflow: hidden; vertical-align: middle; margin-left: 6px; }
+  .brief .meter span { display: block; height: 100%; background: var(--work); }
+  .bstat { font-family: var(--mono); font-size: 12px; white-space: nowrap; }
+  .bstat.succeeded { color: var(--proved); } .bstat.taken { color: var(--work); }
+  .bstat.retired { color: var(--ink-3); } .bstat.open { color: var(--open); }
+  .note { display: grid; grid-template-columns: 52px 1fr; gap: 10px; width: 100%; text-align: left; font: inherit;
+    font-size: 13px; color: var(--ink); background: none; border: 1px solid transparent; border-radius: 6px;
+    padding: 6px 8px; cursor: pointer; }
+  .note:hover { background: var(--hover); }
+  .note[aria-current="true"] { border-color: var(--rule); background: var(--hover); }
+  .note .nid { font-family: var(--mono); color: var(--ink-3); }
+  .note .nt { overflow-wrap: anywhere; }
+  .note .nm2 { display: block; color: var(--ink-3); font-size: 12px; margin-top: 2px; }
+  .nst { font-family: var(--mono); font-size: 12px; }
+  .nst.refereed, .nst.promoted { color: var(--proved); } .nst.refuted { color: var(--false); }
+  .nst.superseded { color: var(--ink-3); } .nst.open { color: var(--open); }
+  .note.superseded .nt { color: var(--ink-3); }
+  .note-body p { margin: 0 0 8px; font-size: 13.5px; line-height: 1.55; }
+
   /* narrow: rail by default, sections stack and the main column scrolls */
   @media (max-width: 900px) {
     .main { overflow-y: auto; }
@@ -329,10 +357,18 @@ function renderAgents() {
   cnt.textContent = `${working} of ${data.agents.length} in a session` +
     (waitingEsc ? `, ${waitingEsc} escalation${waitingEsc > 1 ? "s" : ""} waiting` : "");
   el.innerHTML = data.agents.map(a => {
-    let st = { working: "in a session", waiting: "waiting for an open card", paused: `paused for ${until(a.since)}`,
+    const role = (a.role || "").split("@")[0];
+    const waitFor = { explorer: "waiting for a brief", referee: "waiting for a note to referee",
+      coordinator: "between sessions", reviewer: "waiting for an unreviewed card",
+      prover: data.discovery ? "waiting for a card below the root" : "waiting for an open card" }[role]
+      || "waiting for an open card";
+    let st = { working: "in a session", waiting: waitFor, paused: `paused for ${until(a.since)}`,
       done: "finished", stopped: "stopped", idle: "idle" }[a.state] || a.state;
+    if (role) st = `${esc(role)}, ${st}`;
     if (a.state === "working" && a.since) st += ` (${ago(a.since).replace(" ago", "")})`;
-    const on = a.claims.length ? `<span class="on">${esc(a.claims.join(", "))}</span>` : "";
+    const brief = data.discovery && data.discovery.briefs.find(b => b.status === "taken" && b.taken_by === a.name);
+    const on = a.claims.length ? `<span class="on">${esc(a.claims.join(", "))}</span>`
+      : brief ? `<span class="on" title="${esc(brief.title)}">brief #${brief.id}</span>` : "";
     const tr = data.tokens.agents_run[a.name], ta = data.tokens.agents_all[a.name];
     const tok = tr ? `${fmtTok(tr.tokens)} tokens this run` : ta ? `${fmtTok(ta.tokens)} tokens in earlier runs` : "";
     return `<div class="agent ${esc(a.state)}" title="${esc(a.detail)}">
@@ -362,7 +398,59 @@ function renderTree() {
   const root = data.roots.find(r => r.name === selectedRoot);
   if (!root) { el.innerHTML = `<p class="empty">No root cards yet. Publish one with <code>./cg add-card … --root</code>.</p>`; return; }
   const byId = new Map(); collect(root.tree, byId);
-  el.innerHTML = `<ul>${nodeHTML(root.tree, byId)}</ul>`;
+  el.innerHTML = `<ul>${nodeHTML(root.tree, byId)}</ul>` + researchHTML();
+  math(el);
+}
+
+/* discovery mode */
+let selectedNote = null;
+const NOTE_ORDER = { refereed: 0, promoted: 0, open: 1, refuted: 2, superseded: 3 };
+function researchHTML() {
+  const d = data.discovery;
+  if (!d) return "";
+  const n = d.notes, cnt = k => n.filter(x => x.status === k).length;
+  const briefs = [...d.briefs].sort((a, b) => ({taken: 0, open: 1, succeeded: 2, retired: 3}[a.status] ?? 4)
+    - ({taken: 0, open: 1, succeeded: 2, retired: 3}[b.status] ?? 4) || b.id - a.id);
+  const bHTML = briefs.map(b => {
+    const frac = b.token_budget ? Math.min(1, b.spent / b.token_budget) : 0;
+    const notesOf = n.filter(x => x.brief_id === b.id), ref = notesOf.filter(x => x.status === "refereed").length;
+    return `<div class="brief"><div class="bt"><span class="bstat ${esc(b.status)}">${esc(b.status)}</span><b>${esc(b.title)}</b></div>
+      <div class="bm">forecast ${Math.round(100 * b.forecast)}%${b.taken_by ? `, ${esc(b.taken_by)}` : ""}, ${notesOf.length} note${notesOf.length === 1 ? "" : "s"}${ref ? ` (${ref} refereed)` : ""},
+      ${fmtTok(b.spent)} of ${fmtTok(b.token_budget)} tokens<span class="meter"><span style="width:${(100 * frac).toFixed(1)}%"></span></span></div>
+      ${b.outcome ? `<div class="bm">${esc(b.outcome.length > 260 ? b.outcome.slice(0, 260) + "…" : b.outcome)}</div>` : ""}</div>`;
+  }).join("");
+  const notes = [...n].sort((a, b) => (NOTE_ORDER[a.status] ?? 4) - (NOTE_ORDER[b.status] ?? 4) || b.id - a.id);
+  const nHTML = notes.map(x => {
+    const tally = [x.passes ? `${x.passes} pass` : "", x.gaps ? `${x.gaps} gap` : "", x.fatals ? `${x.fatals} fatal` : ""].filter(Boolean).join(", ");
+    return `<button class="note ${esc(x.status)}" data-note="${x.id}" ${selectedNote === x.id ? 'aria-current="true"' : ""}>
+      <span class="nid">#${x.id}</span><span class="nt">${esc(x.title)}
+      <span class="nm2"><span class="nst ${esc(x.status)}">${esc(x.status)}</span>, ${esc(x.kind)} by ${esc(x.author)}${x.brief_id ? `, brief #${x.brief_id}` : ""}${x.revision > 1 ? `, revision ${x.revision}` : ""}${tally ? `, referees on this revision: ${tally}` : ""}${x.experiments ? `, ${x.experiments} experiment${x.experiments > 1 ? "s" : ""}` : ""}, ${ago(x.updated_at)}</span></span></button>`;
+  }).join("");
+  return `<div class="research">
+    <h3>Notes</h3>
+    <p class="lead">${n.length} informal notes: ${cnt("refereed") + cnt("promoted")} refereed, ${cnt("open")} open, ${cnt("refuted")} refuted, ${cnt("superseded")} superseded. ${d.experiments} sandboxed experiments. A note counts as refereed after two blind passes and no fatal report on its current revision.</p>
+    ${nHTML || `<p class="lead">No notes yet.</p>`}
+    <h3>Research briefs</h3>
+    <p class="lead">Directions the coordinator assigned to explorers, with its forecast of success and the token budget.</p>
+    ${bHTML || `<p class="lead">No briefs yet.</p>`}
+  </div>`;
+}
+
+async function renderNote() {
+  const el = document.getElementById("detail");
+  const r = await fetch(`/api/note?id=${selectedNote}`);
+  if (!r.ok) { el.innerHTML = `<p class="empty" style="padding:0">Note #${selectedNote} was not found.</p>`; return; }
+  const d = await r.json();
+  const body = d.body.split(/\n\s*\n/).map(p => `<p>${md(p)}</p>`).join("");
+  const reps = d.reports.map(v => `<li><span class="k ${v.verdict === "pass" ? "ok" : v.verdict === "fatal" ? "bad" : "mid"}">${esc(v.verdict)} ${esc(v.referee)} r${v.revision}</span><span class="v"><strong>${esc(v.joint)}</strong><br>${esc(v.body.length > 700 ? v.body.slice(0, 700) + "…" : v.body)}</span></li>`).join("");
+  const exps = d.experiments.map(e => `<li><span class="k ${e.exit_code === 0 ? "ok" : "bad"}">#${e.id} ${esc(e.agent)}</span><span class="v">exit ${e.exit_code}, ${e.wall_s.toFixed(1)} s<pre>${esc(e.tail)}</pre></span></li>`).join("");
+  el.innerHTML = `
+    <h2>Note #${d.id}: ${esc(d.title)}</h2>
+    <div class="sub">${esc(d.status)} ${esc(d.kind)} by ${esc(d.author)}, revision ${d.revision}${d.brief ? `, brief #${d.brief.id} (${esc(d.brief.title)})` : ""}${d.status_reason ? `. ${esc(d.status_reason)}` : ""}</div>
+    <div class="note-body stmt-nl">${body}</div>
+    <h3>Referee reports</h3>
+    ${reps ? `<ul class="rows">${reps}</ul>` : `<p class="sub">No referee has filed on this note yet.</p>`}
+    ${exps ? `<h3>Experiments</h3><ul class="rows">${exps}</ul>` : ""}`;
   math(el);
 }
 
@@ -371,6 +459,10 @@ function renderFeed() {
     ...data.submissions.map(s => ({ t: s.finished_at || s.created_at, k: s.agent,
       v: `<span class="${/ACCEPTED/.test(s.status) ? "ok" : s.status === "PENDING" ? "mid" : "bad"}">${esc(s.status.replace("_", " ").toLowerCase())}</span> ${esc(s.kind)} of <span style="font-family:var(--mono)">${esc(s.card)}</span>${byline(s) ? `, ${byline(s)}` : ""}` })),
     ...data.feed.map(p => ({ t: p.created_at, k: p.agent, v: esc(p.body.length > 220 ? p.body.slice(0, 220) + "…" : p.body) })),
+    ...(data.discovery ? data.discovery.reports.map(r => ({ t: r.created_at, k: r.referee,
+      v: `<span class="${r.verdict === "pass" ? "ok" : r.verdict === "fatal" ? "bad" : "mid"}">${esc(r.verdict)}</span> on note #${r.note_id} (${esc(r.title.slice(0, 80))}): ${esc(r.joint.slice(0, 120))}` })) : []),
+    ...(data.discovery ? data.discovery.notes.slice(-30).map(x => ({ t: x.created_at, k: x.author,
+      v: `new ${esc(x.kind)} #${x.id}: ${esc(x.title.slice(0, 160))}` })) : []),
   ].sort((a, b) => b.t - a.t).slice(0, 40);
   document.getElementById("feed").innerHTML = items.map(i =>
     `<li><span class="k">${esc(i.k)}</span><span class="v">${i.v} <span style="color:var(--ink-3)">${ago(i.t)}</span></span></li>`).join("");
@@ -421,7 +513,7 @@ async function poll() {
     data = await r.json();
     if (!selectedRoot || !data.roots.some(x => x.name === selectedRoot)) selectedRoot = data.roots[0] && data.roots[0].name;
     renderRoots(); renderAgents(); renderUsage(); renderTree(); renderFeed();
-    if (selectedCard) renderDetail();
+    if (selectedNote) renderNote(); else if (selectedCard) renderDetail();
     firstPaint = false;
     conn.hidden = true; conn.textContent = "";
   } catch (e) {
@@ -432,9 +524,11 @@ async function poll() {
 document.addEventListener("click", e => {
   const tab = e.target.closest("[data-root]");
   if (tab) { selectedRoot = tab.dataset.root; selectedCard = selectedRoot; firstPaint = true; prevSig.clear();
-    renderRoots(); renderTree(); firstPaint = false; renderDetail(); return; }
+    selectedNote = null; renderRoots(); renderTree(); firstPaint = false; renderDetail(); return; }
+  const note = e.target.closest("[data-note]");
+  if (note) { selectedNote = Number(note.dataset.note); selectedCard = null; renderTree(); renderNote(); return; }
   const card = e.target.closest("[data-card]");
-  if (card && card.dataset.card) { selectedCard = card.dataset.card; renderTree(); renderDetail(); }
+  if (card && card.dataset.card) { selectedCard = card.dataset.card; selectedNote = null; renderTree(); renderDetail(); }
 });
 // Math is typeset by KaTeX from a CDN. If it arrives after the first paint, typeset what is on screen;
 // if the CDN is unreachable the page still works and shows the raw LaTeX.

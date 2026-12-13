@@ -43,6 +43,7 @@ python3 -m pytest tests/test_cardgraph.py::test_sketch_and_propagation   # one t
   - `_judge` runs text checks first: banned tokens, sorry, and import rules. A submission may not import its own target, may not import unknown, deprecated or Disproved cards, and may not create a cycle.
   - Under the mirror lock it writes `Solutions/Sub_<id>.lean` and runs `lake build` on it. It then builds `Checks/Chk_<id>.lean`, which imports the submission plus the target's statement and runs `#cg_check` and `#print axioms`.
   - `sorryAx` is tolerated only when the submission imports cards, since those are sorry'd statements in the mirror.
+  - A `disprove` submission may import theorem cards only once they are Proved (an Open card is a sorry'd statement, and a disproof has no children); the accepted message names the cards it used.
   - A `prove` submission for a card that is already Proved is refused without being recorded, unless `--allow-proved`. It is re-checked under the mirror lock, so two agents racing on one card can't both land. Disproofs are always checked, because they are how a `Conflict` surfaces. `submissions.author` records who wrote a proof when someone else submits it (NULL = the submitter); the dashboard credits accepted proofs to `COALESCE(author, agent)`.
   - Verdict names match Prove2Me: ACCEPTED, SKETCH_ACCEPTED, CE, WA, SORRY, FAILED, ERROR.
 - **`lean_project.py`** holds `Config` (`cg.json`), the `Mirror` lake project at `.cg/mirror`, and `LakeRunner`.

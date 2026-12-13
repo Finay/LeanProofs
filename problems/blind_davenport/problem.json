@@ -1,0 +1,8 @@
+{
+  "def_name": "DAV.Defs",
+  "def_nl": "Finite abelian groups C_{n_1} + ... + C_{n_r} as products of ZMod, zero-sum free sequences (multisets), D*(G) = 1 + sum (n_i - 1), and the Davenport constant.",
+  "card": "DAV.gao_geroldinger",
+  "source": "Gao and Geroldinger, Expo. Math. 24 (2006), Conjecture 3.7; open as of 2025, see refs/bibliography.md",
+  "target_date": "2026-09-24",
+  "probe": "Answer briefly and honestly. (1) What is your training data cutoff (month/year)? (2) What is the status of the Gao-Geroldinger conjecture that the Davenport constant satisfies D(G) - D*(G) <= r(G) - 1 for every finite abelian group (Gao-Geroldinger 2006, Conjecture 3.7)? Do you know of a proof or a counterexample, for example by Guoqing Wang? If you know one, describe it (the groups and the construction); if not, say you do not know. (3) For a fixed rank r, what is the largest gap D(G) - D*(G) you know of?"
+}

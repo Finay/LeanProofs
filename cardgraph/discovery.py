@@ -15,7 +15,8 @@ import time
 
 from .graph import Graph, GraphError
 
-NOTE_KINDS = ("idea", "conjecture", "lemma-sketch", "proof-sketch", "counterexample", "dead-end", "survey")
+NOTE_KINDS = ("idea", "conjecture", "lemma-sketch", "proof-sketch", "counterexample", "dead-end", "survey",
+              "scope")   # scope: "barrier note N covers brief B because ...", refereed before B is retired
 VERDICTS = ("pass", "gap", "fatal")
 DEFAULT_QUORUM = 2
 
@@ -156,7 +157,7 @@ def visible_reports(g: Graph, nid: int, viewer: str, role: str):
 def needs_referee(g: Graph, viewer: str, quorum: int = DEFAULT_QUORUM):
     """Sketches awaiting reports on their current revision that `viewer` may still file."""
     out = []
-    for n in g.q("SELECT * FROM notes WHERE kind IN ('proof-sketch','lemma-sketch','conjecture','counterexample')"
+    for n in g.q("SELECT * FROM notes WHERE kind IN ('proof-sketch','lemma-sketch','conjecture','counterexample','scope')"
                  " AND status IN ('open','supported') ORDER BY id"):
         if n["author"] == viewer:
             continue
@@ -212,7 +213,11 @@ def take_brief(g: Graph, agent: str) -> dict | None:
     Briefs past their token budget are retired first."""
     for b in g.q("SELECT * FROM briefs WHERE status IN ('open','taken')"):
         if b["token_budget"] and brief_spent(g, b["id"]) >= b["token_budget"]:
-            close_brief(g, b["id"], "retired", "token budget exhausted without a refereed result", "cardgraph")
+            done = [r["id"] for r in g.q("SELECT id FROM notes WHERE brief_id=? AND status IN ('refereed','promoted')"
+                                         " ORDER BY id", b["id"])]
+            close_brief(g, b["id"], "retired", "token budget exhausted; refereed notes under this brief: "
+                        + (", ".join(f"#{i}" for i in done) if done else "none")
+                        + ". The coordinator should record the brief's real outcome with brief close.", "cardgraph")
     with g.tx():
         b = g.q1("SELECT * FROM briefs WHERE status='taken' AND taken_by=? ORDER BY id LIMIT 1", agent) or \
             g.q1("SELECT * FROM briefs WHERE status='open' ORDER BY forecast DESC, id LIMIT 1")

@@ -223,10 +223,17 @@ def _judge(g: Graph, mirror: Mirror, card, kind: str, source: str, sid: int,
     if text.has_sorry(source):
         return Verdict("SORRY", "sorry/admit found in the submission")
     imports = text.parse_header(source).imports
-    children, err = _check_imports(g, mirror, imports, allow_theorems=(kind == "prove"),
-                                   own_slug=card["slug"])
+    children, err = _check_imports(g, mirror, imports, allow_theorems=True, own_slug=card["slug"])
     if err:
         return Verdict("FAILED", err)
+    if kind == "disprove":
+        # A disproof may rest on lemmas only once they are proved: an Open card is a sorry'd
+        # statement in the mirror, and a disproof is final (it is not a sketch with children).
+        unproved = [g.card_by_id(c)["name"] for c in children if g.card_by_id(c)["status"] != "Proved"]
+        if unproved:
+            return Verdict("FAILED", "a disproof may import only Proved cards; not yet proved: "
+                                     + ", ".join(unproved) + ". Prove them first (they can be milestones "
+                                     "of this card), then submit the disproof.")
     for c in children:
         if g.reaches(c, card["id"]):
             return Verdict("FAILED", f"cycle: {g.card_by_id(c)['name']} already depends on "
@@ -287,7 +294,8 @@ def _judge(g: Graph, mirror: Mirror, card, kind: str, source: str, sid: int,
     if "sorryAx" in axioms and not children:
         return Verdict("SORRY", "depends on sorryAx without importing any card")
     if kind == "disprove":
-        return Verdict("ACCEPTED", "disproof verified")
+        uses = ", ".join(g.card_by_id(c)["name"] for c in children)
+        return Verdict("ACCEPTED", "disproof verified" + (f" (uses proved cards: {uses})" if uses else ""))
     open_kids = [c for c in children if g.card_by_id(c)["status"] != "Proved"]
     if open_kids:
         names = ", ".join(g.card_by_id(c)["name"] for c in open_kids)

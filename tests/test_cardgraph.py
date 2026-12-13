@@ -259,8 +259,23 @@ def test_disproof_kills_sketch(env):
     # R's only sketch is dead, so R itself is back on the frontier
     assert [i["card"]["name"] for i in g.frontier()] == ["R"]
     assert "Disproved" in submit(g, mirror, "R", imports=["Theorems.Thm_Bad"]).message
-    # disproofs may not import theorem cards
-    assert submit(g, mirror, "Good", kind="disprove", imports=["Theorems.Thm_R"]).status == "FAILED"
+    # a disproof may not rest on an unproved card
+    v = submit(g, mirror, "Good", kind="disprove", imports=["Theorems.Thm_R"])
+    assert v.status == "FAILED" and "only Proved cards" in v.message
+
+
+def test_disproof_may_import_proved_cards(env):
+    cfg, g, mirror = env
+    card(g, mirror, "Conj", root=True); card(g, mirror, "Lem"); card(g, mirror, "Open1")
+    # an open lemma can't carry a disproof, even though its sorry'd statement type-checks
+    v = submit(g, mirror, "Conj", kind="disprove", imports=["Theorems.Thm_Open1"],
+               body="theorem solution : ¬ (∀ n : Nat, n + 0 = n) := sorry_free")
+    assert v.status == "FAILED" and "Open1" in v.message and g.card("Conj")["status"] == "Open"
+    submit(g, mirror, "Lem")
+    assert g.card("Lem")["status"] == "Proved"
+    v = submit(g, mirror, "Conj", kind="disprove", imports=["Theorems.Thm_Lem"],
+               body="theorem solution : ¬ (∀ n : Nat, n + 0 = n) := sorry_free")
+    assert v.status == "ACCEPTED" and "Lem" in v.message and g.card("Conj")["status"] == "Disproved"
 
 
 def test_conflict_detected(env):

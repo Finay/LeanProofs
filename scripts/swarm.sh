@@ -29,7 +29,8 @@
 # reviewer from 4 agents, a skeptic from 6 and a planner from 8.
 #
 # Logs: .cg/logs/<agent>.log   Scratch: .cg/agents/<agent>/
-# Env knobs: CG_MODEL (--model), CG_SESSION_BUDGET_USD (--max-budget-usd),
+# Env knobs: CG_MODEL (--model), CG_SESSION_BUDGET_USD (--max-budget-usd, also for role@model),
+# CG_DISCOVERY=1 (provers wait for a card below the root),
 #   CG_TOKEN_CAP, CG_DEADLINE_SECONDS (overrides hours), CG_ROOT (project dir),
 #   CG_CLAUDE (claude binary), CG_LIMIT_MARGIN_S (extra wait after a reset, default 120).
 set -euo pipefail
@@ -173,7 +174,10 @@ run_agent() {
       esc=$("$CG" --agent "$name" escalation-take --run "$RUN_ID" --cap "$TOKEN_CAP_N" 2>>"$log" || true)
     fi
     esc_id=""; esc_prompt=""; model_args=(${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"})
-    [[ -n "$role_model" ]] && model_args=(--model "$role_model")
+    if [[ -n "$role_model" ]]; then
+      model_args=(--model "$role_model")
+      [[ -n "${CG_SESSION_BUDGET_USD:-}" ]] && model_args+=(--max-budget-usd "$CG_SESSION_BUDGET_USD")
+    fi
     if [[ -n "$esc" ]]; then
       esc_id=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["id"])' "$esc")
       esc_prompt=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["prompt"])' "$esc")
@@ -196,6 +200,11 @@ run_agent() {
       fi
     elif [[ "$role" == coordinator || "$role" == literature ]]; then
       :   # always has work: planning, re-planning, literature
+    elif [[ "$role" == prover && "${CG_DISCOVERY:-0}" == 1 ]] && \
+         ! "$CG" frontier --limit 200 2>/dev/null | grep -q "depth=[1-9]"; then
+      # Discovery runs: the root is an open problem, so provers wait until the coordinator
+      # publishes a card below it (a promoted step or a milestone) instead of idling on the root.
+      sleep_until_deadline_or 120; continue
     elif "$CG" frontier --limit 1 2>/dev/null | grep -q "frontier is empty"; then
       # Every open card is claimed by someone else: wait instead of starting idle sessions.
       sleep_until_deadline_or 60; continue

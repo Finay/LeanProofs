@@ -1,0 +1,8 @@
+{
+  "def_name": "MSTB.Defs",
+  "def_nl": "Multigraphs, connectivity, forests, spanning forests, minimum spanning forests, comparison decision trees (eval, cost) and the inverse Ackermann function alpha(m, n).",
+  "card": "MSTB.sub_alpha",
+  "source": "Open as of 2025; see refs/bibliography.md",
+  "target_date": "2026-11-23",
+  "probe": "Answer briefly and honestly. (1) What is your training data cutoff (month/year)? (2) Do you know of a result giving a deterministic MST algorithm, or MST decision-tree complexity, strictly better than O(m alpha(m,n)) — e.g. by Khanna, Putterman and Song? If yes, describe its main technique in 2-3 sentences; if not, say you do not know it. (3) What is the best known deterministic MST bound?"
+}

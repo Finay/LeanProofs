@@ -87,7 +87,8 @@ def test_briefs_budget_and_take(env):
     sid, _, _ = record_session(g, run="r", agent="e1", start=time.time(), end=time.time(), exit_code=0, output=out)
     g.conn.execute("UPDATE sessions SET brief_id=? WHERE id=?", (b1, sid))
     assert D.take_brief(g, "e1") is None
-    assert g.q1("SELECT status, outcome FROM briefs WHERE id=?", b1)["status"] == "retired"
+    row = g.q1("SELECT status, outcome FROM briefs WHERE id=?", b1)
+    assert row["status"] == "retired" and "refereed notes under this brief: none" in row["outcome"]
     with pytest.raises(GraphError, match="probability"):
         D.add_brief(g, title="x", forecast=2, token_budget=1, **kw)
 
