@@ -122,6 +122,17 @@ def test_swarm_backs_off_on_fast_crashes(project):
     assert "exponential back-off" in (tmp / ".cg" / "logs" / "agent-1.log").read_text()
 
 
+def test_session_wall_clock_limit_and_no_waiting_tools(project):
+    tmp, g, fake = project
+    elapsed = run_swarm(tmp, fake, "work", 15, FAKE_SLEEP="300")
+    assert elapsed < 60                              # killed at the deadline, not after 300 s
+    calls = (tmp / "calls.txt").read_text().splitlines()
+    assert "--disallowedTools Monitor ScheduleWakeup CronCreate" in calls[0]
+    log = (tmp / ".cg" / "logs" / "agent-1.log").read_text()
+    assert "wall-clock limit" in log
+    assert g.q1("SELECT COUNT(*) AS n FROM claims")["n"] == 0
+
+
 # ------------------------------------------------------------ token accounting
 def test_parse_session_output():
     from cardgraph.usage import parse_session_output, parse_tokens

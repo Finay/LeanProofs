@@ -37,3 +37,7 @@ Only put material in `refs/` that you are willing to have the agents follow. The
    Milestones are on the frontier from the start, so agents work on them in parallel. The root can then only be proved by a sketch that imports at least one of them; `cg verify --skip-milestones` is the human override.
 3. **Stage hard targets as a ladder.** For an open or hard target, go from a special case or small instance, to a weaker bound, to the main statement. Publish each later stage with `--after PREVIOUS_ROOT`. A stage stays locked until the previous one is proved. Its history is then written into the next stage's refs (`history_<slug>.md`: the tree, the explanations and the Lean), and the next stage opens. Record the plan in `problems/<name>/ladder.md`. For quantitative targets, keep the definitions fixed and vary only the bound.
 4. **Launch** with roles suited to the problem, e.g. `scripts/swarm.sh 8 --roles "prover:5,reviewer,skeptic,planner"`. Watch the dashboard, and use `./cg metrics` to compare runs.
+
+## Blind targets (`problems/blind_*`)
+
+The refs of a blind target define what the swarm thinks the search space is. List the known facts and methods, but don't present one family of examples as *the* place to look: in the Davenport run every cited positive-gap example had one large cyclic factor, and the swarm never left that axis (see `research/blind_discovery/davenport_report.md`). Name the statement's independent parameters in `nl.md` instead.

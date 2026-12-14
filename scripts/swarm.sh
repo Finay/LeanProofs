@@ -32,7 +32,8 @@
 # Env knobs: CG_MODEL (--model), CG_SESSION_BUDGET_USD (--max-budget-usd, also for role@model),
 # CG_DISCOVERY=1 (provers wait for a card below the root),
 #   CG_TOKEN_CAP, CG_DEADLINE_SECONDS (overrides hours), CG_ROOT (project dir),
-#   CG_CLAUDE (claude binary), CG_LIMIT_MARGIN_S (extra wait after a reset, default 120).
+#   CG_CLAUDE (claude binary), CG_LIMIT_MARGIN_S (extra wait after a reset, default 120),
+#   CG_SESSION_MAX_S (wall-clock limit per session, default 10800; never past the run deadline).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT="${CG_ROOT:-$ROOT}"
@@ -228,13 +229,22 @@ run_agent() {
     [[ -n "$steer_text" ]] && steer_line="Operator steering (follow it): ${steer_text//$'\n'/ } "
     local prompt="${esc_prompt}${steer_line}You are agent \"$name\"; your scratch directory is $scratch. Read ${playbook}. ${role_line} First check your scratch directory for drafts left by your previous sessions (a session can be cut off by a usage limit) and resume any that still matter. Work until the frontier is empty or your budget is nearly spent, then release your claims and post a summary."
     start=$(date +%s.%N)
-    tools=("Bash(./cg:*)" "Read" "Write" "Edit" "Grep" "Glob"); extra=()
+    tools=("Bash(./cg:*)" "Read" "Write" "Edit" "Grep" "Glob")
+    # Sessions must not wait inside themselves (a coordinator once held one session for 13 h
+    # with Monitor): pacing is the loop's job. These tools need no permission, so deny them.
+    no_wait=(Monitor ScheduleWakeup CronCreate)
+    extra=(--disallowedTools "${no_wait[@]}")
     if [[ "${CG_NO_WEB:-0}" == 1 ]]; then
-      extra=(--disallowedTools WebSearch WebFetch)
+      extra=(--disallowedTools "${no_wait[@]}" WebSearch WebFetch)
     elif [[ " explorer referee coordinator " != *" $role "* ]]; then
       tools+=("WebSearch" "WebFetch")     # discovery: only the literature role searches the web
     fi
-    if CG_AGENT="$name" CG_ROLE="$role" CG_SCRATCH="$scratch" CLAUDE_CODE_RETRY_WATCHDOG=1 "$CLAUDE" -p "$prompt" \
+    # Wall-clock limit per session: bounds brief overshoot (budgets are checked between
+    # sessions) and keeps every session inside the run deadline.
+    max_s=${CG_SESSION_MAX_S:-10800}; left=$(( DEADLINE - $(date +%s) ))
+    (( left < max_s )) && max_s=$left; (( max_s < 10 )) && max_s=10
+    if CG_AGENT="$name" CG_ROLE="$role" CG_SCRATCH="$scratch" CLAUDE_CODE_RETRY_WATCHDOG=1 \
+         timeout --kill-after=60 "$max_s" "$CLAUDE" -p "$prompt" \
          ${model_args[@]+"${model_args[@]}"} \
          ${SETTINGS_ARGS[@]+"${SETTINGS_ARGS[@]}"} \
          --output-format json \
@@ -246,6 +256,7 @@ run_agent() {
     # Record tokens (attributed to the problems this session touched) before releasing claims.
     "$CG" --agent "$name" record-session --run "$RUN_ID" --start "$start" --end "$end" --exit "$rc" \
       --output "$out" ${brief_id:+--brief "$brief_id"} >> "$log" 2>&1 || echo "[$(stamp)] could not record session usage" >> "$log"
+    (( rc == 124 || rc == 137 )) && echo "[$(stamp)] session hit the ${max_s}s wall-clock limit (usage not reported; backfill with cg import-usage)" >> "$log"
     echo "[$(stamp)] session end (exit $rc, $(printf '%.0f' "$(echo "$end - $start" | bc)")s)" >> "$log"
     esc_note=""
     if [[ -n "$esc_id" ]]; then

@@ -102,6 +102,7 @@ python3 -m pytest tests/test_cardgraph.py::test_sketch_and_propagation   # one t
 - *Steering:* `cg steer` messages are prepended to every prompt.
 - *Promotion gate:* `discovery.promote` requires a refereed sketch and a proved `risky-card`.
 - *Experiments:* `cardgraph/sandbox.py` (`cg exp run`) runs Python in bubblewrap. All namespaces are unshared (so no network), system dirs are read-only, there is no /home, and `prlimit` caps CPU and memory. `tests/test_discovery.py` checks the isolation.
+- *Session limits:* every session runs under `timeout` (`CG_SESSION_MAX_S`, default 3 h, never past the run deadline; a killed session's usage must be backfilled with `cg import-usage`), and `Monitor`/`ScheduleWakeup`/`CronCreate` are denied, so no session waits inside itself. The Davenport blind run lost four hours to a coordinator doing that.
 - *Launcher:* `swarm.sh` handles the roles `explorer` (gated on a brief), `referee` (gated on `note needs-referee`), `coordinator` (paced by `CG_COORDINATOR_PACE_S`) and `literature`. Its options:
   - `CG_PLAYBOOK_DIR` (local playbooks);
   - `CG_NO_WEB=1` (no web tools for any role; otherwise only `literature` gets the web in discovery);

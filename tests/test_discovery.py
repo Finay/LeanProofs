@@ -148,7 +148,7 @@ def test_swarm_discovery_roles_are_blind(tmp_path):
     first = calls[0]
     assert "role=explorer" in first and f"Your brief is #{bid}" in first and "DISCOVERY.md" in first
     assert "Operator steering (follow it): - Avoid structural graph theory." in first
-    assert "--disallowedTools WebSearch WebFetch" in first and "WebSearch WebFetch --output" not in first
+    assert "--disallowedTools Monitor ScheduleWakeup CronCreate WebSearch WebFetch" in first and "WebSearch WebFetch --output" not in first
     assert "--settings" in first and str(repo) in first
     assert g.q1("SELECT COUNT(*) AS n FROM sessions WHERE brief_id=?", bid)["n"] == len(calls)
     assert D.brief_spent(g, bid) == 500 * len(calls)

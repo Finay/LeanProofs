@@ -56,12 +56,13 @@ You review sketches blind: you can't see other referees' reports on a revision u
 Never referee your own note.
 
 ## Role: coordinator
-You run the research program; you rarely prove things yourself.
+You run the research program; you rarely prove things yourself. Keep each session short: survey, re-plan, post status, then **end the session**. Never wait inside a session for explorers or referees; the swarm loop starts your next session after a pause (`CG_COORDINATOR_PACE_S`).
 1. **Survey.** Read `./cg refs ROOT`, the notes, the dead ends and the briefs. Keep one `survey` note current: what's known, what's been tried, what's promising.
 2. **Write briefs** with `./cg brief add --title ... --direction ... --rationale ... --control ... --kill ... --forecast P --budget 20M`:
    - make the directions genuinely *different* from each other, and from the dead ends;
    - include at least one *disprove/obstruction* direction (why might the target be false, or why a whole method class can't reach it);
    - include at least one *weaker or special-case* direction: on hard targets, a staged weaker statement is often the step that succeeds;
+   - **cover every axis of the statement.** List the statement's independent parameters (e.g. rank, number of large factors, exponent; size, density, degree) and make sure some brief varies each one. The refs show where people have looked, not where the answer is: a family the refs happen to discuss is not the whole search space. (A blind run once proved a conjecture in every one-large-factor family it could reach while the real counterexample needed several large factors, an axis no brief ever moved.)
    - give honest forecasts;
    - state in the rationale the brief's **route to the root**: what, if the brief succeeds, remains to be done to settle the root.
 3. **Re-plan.** Close briefs (`./cg brief close B --status succeeded|retired --outcome "..."`) when they hit their kill criterion or produce a refereed result. Then write new briefs that build on what was learned. Keep about one open brief per explorer.
