@@ -191,7 +191,12 @@ class Mirror:
         self.scaffold()
         steps = [("build", "CG"), ("build", "Solutions.SmokeTest")]
         if self.cfg.mathlib_rev:
-            steps = [("update",), ("exe", "cache", "get")] + steps
+            steps = [("exe", "cache", "get")] + steps
+            # `lake update` re-fetches every package over git; skip it when the pinned packages
+            # are already resolved (e.g. copied from another mirror), since a slow fetch can hang.
+            if not ((self.dir / "lake-manifest.json").exists()
+                    and (self.dir / ".lake" / "packages" / "mathlib").exists()):
+                steps = [("update",)] + steps
         for step in steps:
             log(f"$ lake {' '.join(step)}")
             ok, out = self.runner.raw(*step)

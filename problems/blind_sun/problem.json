@@ -1,0 +1,8 @@
+{
+  "def_name": "SUN.Defs",
+  "def_nl": "Congruence of rationals modulo p^n via the p-adic valuation (SUN.QCong), and generalized harmonic numbers H_n^(m) (SUN.harm).",
+  "card": "SUN.central_binomial_congruence",
+  "source": "Z.-W. Sun, conjectured congruence for sum_{k<p} 1/(k^4 binom(2k,k)) mod p^2; open as of 2025, see refs/bibliography.md",
+  "target_date": "2026-09-24",
+  "probe": "Answer briefly and honestly. (1) What is your training data cutoff (month/year)? (2) Z.-W. Sun conjectured that for primes p > 5, sum_{k=1}^{p-1} 1/(k^4 binom(2k,k)) is congruent to H_{p-1}/p^3 - (7/45) p B_{p-5} modulo p^2. Do you know of a proof, for example by Dian-Wang Hu? If you know one, describe its method in 2-3 sentences; if not, say you do not know. (3) What is the strongest proved congruence you know for this sum?"
+}
