@@ -561,3 +561,10 @@ def test_solution_module_keeps_verified_text():
     out = solution_module(src, "X")
     assert out == src.replace("theorem solution", "theorem CGSol.S_X.solution")
     assert "namespace CGSol.S_X" in solution_module(src, "X", wrap=True)      # clash fallback
+
+
+def test_import_clash_detected_for_namespace_wrap():
+    from cardgraph.assemble import IMPORT_CLASH_RE
+    out = ("error: Solutions/S_SUN_bridge_K3.lean:1:0: import Solutions.S_SUN_mhs_M4 failed, environment "
+           "already contains 'SUNb2.mhs_I.match_1_1' from Solutions.S_SUN_mhs_M3")
+    assert IMPORT_CLASH_RE.findall(out) == [("SUN_mhs_M4", "SUN_mhs_M3")]

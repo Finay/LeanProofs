@@ -175,6 +175,12 @@ def _reuse_mirror_packages(cfg: Config, out: Path) -> bool:
 # lake prints `error: Solutions/S_x.lean:12:3: <message>` (Lean alone: `path:12:3: error: <message>`)
 DUPLICATE_RE = re.compile(r"Solutions/S_([A-Za-z0-9_']+)\.lean:\d+:\d+:(?: error:)? .*(already been declared|already declared)")
 
+# Two proof files defining the same helper surface only when a third file imports both:
+# `S_c.lean:1:0: import Solutions.S_a failed, environment already contains 'H' from Solutions.S_b`
+# (seen with auxiliary `match_1_1` declarations). Wrapping S_a in a namespace resolves it.
+IMPORT_CLASH_RE = re.compile(r"import Solutions\.S_([A-Za-z0-9_']+) failed, environment already contains "
+                             r"'[^']*' from Solutions\.S_([A-Za-z0-9_']+)")
+
 
 FAILED_MODULE_RE = re.compile(r"(?:error: (Solutions/S_|Theorems/Thm_)([A-Za-z0-9_']+)\.lean:\d+:\d+:"
                               r"|(Solutions/S_|Theorems/Thm_)([A-Za-z0-9_']+)\.lean:\d+:\d+: error)")
@@ -261,7 +267,8 @@ def assemble_and_build(g: Graph, cfg: Config, root_name: str, out: Path, log=pri
             if patches or wrap:
                 log(f"assembled with environment patches for {sorted(patches)} and wrapped {sorted(wrap)}")
             return True
-        clashing = {slug for slug, _ in DUPLICATE_RE.findall(output)} - wrap
+        clashing = ({slug for slug, _ in DUPLICATE_RE.findall(output)}
+                    | {a for a, _ in IMPORT_CLASH_RE.findall(output)}) - wrap
         if clashing:
             log(f"name clash in {sorted(clashing)}; wrapping those files in a namespace")
             wrap |= clashing
