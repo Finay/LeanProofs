@@ -217,3 +217,45 @@ def test_import_usage_from_transcripts(project):
     assert by["s2"]["roots"] == ["Imo.root"]
     assert usage.import_transcripts(g, tdir) == []                                  # idempotent
     assert g.q1("SELECT COUNT(*) AS n FROM sessions WHERE transcript IS NOT NULL")["n"] == 3
+
+
+def test_import_usage_does_not_double_count_recorded_sessions(project):
+    from cardgraph import usage
+    tmp, g, fake = project
+    tdir = tmp / "transcripts"; tdir.mkdir()
+    t0 = time.time() - 3600
+    prompt = lambda a: f'You are agent "{a}"; ... Read /x/agents/DISCOVERY.md (and /x/agents/SOLVER.md)'
+    _transcript(tdir / "sid-a.jsonl", prompt("agent-1"), t0, [(5, 10, 5), (60, 10, 5)])
+    _transcript(tdir / "legacy.jsonl", prompt("agent-2"), t0, [(5, 10, 5)])
+    _transcript(tdir / "killed.jsonl", prompt("agent-3"), t0, [(5, 7, 1), (90, 7, 1)])
+    _transcript(tdir / "new.jsonl", prompt("agent-4"), t0, [(5, 2, 1)])
+    ok = lambda sid: json.dumps({"type": "result", "session_id": sid, "total_cost_usd": 1.0,
+                                 "usage": {"input_tokens": 999, "output_tokens": 1}})
+    usage.record_session(g, run="r", agent="agent-1", start=t0 - 2, end=t0 + 70, exit_code=0, output=ok("sid-a"))
+    usage.record_session(g, run="r", agent="agent-2", start=t0 - 2, end=t0 + 70, exit_code=0, output=ok(""))
+    usage.record_session(g, run="r", agent="agent-3", start=t0 - 2, end=t0 + 100, exit_code=124, output="")
+    rows = {r["session"]: r["action"] for r in usage.import_transcripts(g, tdir)}
+    assert rows == {"killed": "filled", "new": "inserted"}       # sid-a and legacy are already counted
+    n = lambda q, *a: g.q1(q, *a)["n"]
+    assert n("SELECT COUNT(*) AS n FROM sessions") == 4
+    assert n("SELECT input_tokens AS n FROM sessions WHERE agent='agent-1'") == 999   # recorded usage kept
+    assert n("SELECT input_tokens AS n FROM sessions WHERE agent='agent-3'") == 14    # filled from transcript
+    assert n("SELECT COUNT(*) AS n FROM sessions WHERE transcript IS NOT NULL") == 4  # all linked
+    assert usage.import_transcripts(g, tdir) == []
+    assert usage.remove_imported(g) == 1                         # only the inserted one
+
+
+def test_import_usage_matches_back_to_back_short_sessions(project):
+    from cardgraph import usage
+    tmp, g, fake = project
+    tdir = tmp / "transcripts"; tdir.mkdir()
+    t0 = time.time() - 3600
+    prompt = 'You are agent "agent-1"; ... Read /x/agents/SOLVER.md'
+    ok = json.dumps({"type": "result", "usage": {"input_tokens": 50}})
+    for i in range(3):                      # 30 s sessions, 5 s apart: each fits the others' slack
+        s0 = t0 + 35 * i
+        _transcript(tdir / f"s{i}.jsonl", prompt, s0 + 1, [(2, 9, 1), (28, 9, 1)])
+        usage.record_session(g, run="r", agent="agent-1", start=s0, end=s0 + 30, exit_code=0, output=ok)
+    assert usage.import_transcripts(g, tdir) == []          # all three linked, none double-counted
+    assert g.q1("SELECT COUNT(*) AS n FROM sessions")["n"] == 3
+    assert g.q1("SELECT COUNT(*) AS n FROM sessions WHERE transcript IS NOT NULL")["n"] == 3

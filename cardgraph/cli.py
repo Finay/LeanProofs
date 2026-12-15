@@ -521,13 +521,15 @@ def cmd_import_usage(args):
     from . import usage
     cfg, g, mirror = _ctx(args)
     d = Path(args.dir) if args.dir else usage.transcript_dir(cfg.root)
+    if args.redo and not args.dry_run:
+        print(f"removed {usage.remove_imported(g)} previously imported session(s)")
     rows = usage.import_transcripts(g, d, dry_run=args.dry_run)
     if not rows:
         print(f"nothing new to import from {d}")
         return 0
     for t in rows:
         who = t["agent"] + (" (inferred)" if t["agent_inferred"] else "")
-        print(f"{t['run']}  {who:<20} {usage.fmt(t['input_tokens'] + t['cache_creation_tokens'] + t['cache_read_tokens'] + t['output_tokens']):>7}"
+        print(f"{t['action']:<8} {t['run']}  {who:<20} {usage.fmt(t['input_tokens'] + t['cache_creation_tokens'] + t['cache_read_tokens'] + t['output_tokens']):>7}"
               f"  {t['model'] or '?':<18} {', '.join(t['roots']) or '(no problem)'}")
     print(f"{'would import' if args.dry_run else 'imported'} {len(rows)} session(s) from {d}")
     return 0
@@ -913,6 +915,8 @@ def build_parser() -> argparse.ArgumentParser:
              "backfill token usage of past swarm sessions from Claude Code's local transcripts")
     sp.add_argument("--dir", help="transcript directory (default: ~/.claude/projects/<this project>)")
     sp.add_argument("--dry-run", action="store_true")
+    sp.add_argument("--redo", action="store_true",
+                    help="first delete all previously imported sessions (repairs double counting by older versions)")
 
     sp = add("note", cmd_note, "informal notes: add/edit/show/list/search/dead-ends/referee/needs-referee/"
                                "refute/supersede/link/promote")

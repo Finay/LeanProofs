@@ -37,6 +37,7 @@ class SessionUsage:
     result: str = ""
     parsed: bool = False
     model: str = ""
+    session_id: str = ""      # Claude Code's session id = the transcript's file name
 
     @property
     def total(self) -> int:
@@ -65,7 +66,8 @@ def parse_session_output(text: str) -> SessionUsage:
                 num_turns=int(d.get("num_turns") or 0),
                 is_error=bool(d.get("is_error")),
                 result=str(d.get("result") or "\n".join(d.get("errors") or [])),
-                parsed=True, model=",".join(sorted((d.get("modelUsage") or {}).keys())))
+                parsed=True, model=",".join(sorted((d.get("modelUsage") or {}).keys())),
+                session_id=str(d.get("session_id") or ""))
     return SessionUsage(result=text.strip())
 
 
@@ -100,10 +102,10 @@ def record_session(g: Graph, *, run: str, agent: str, start: float, end: float, 
         cur = g.conn.execute(
             "INSERT INTO sessions(run, agent, started, ended, exit_code, input_tokens,"
             " cache_creation_tokens, cache_read_tokens, output_tokens, cost_usd, num_turns,"
-            " is_error, parsed, model) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " is_error, parsed, model, transcript) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (run, agent, start, end, exit_code, u.input_tokens, u.cache_creation_tokens,
              u.cache_read_tokens, u.output_tokens, u.cost_usd, u.num_turns, int(u.is_error),
-             int(u.parsed), u.model))
+             int(u.parsed), u.model, u.session_id or None))
         sid = cur.lastrowid
         for r in roots:
             g.conn.execute("INSERT INTO session_roots VALUES (?,?,?)", (sid, r, 1 / len(roots)))
@@ -242,13 +244,62 @@ def _infer_agents(g: Graph, sessions: list[dict]) -> None:
         t["agent"] = t["agent"] or "agent-?"
 
 
+WINDOW_SLACK_S = 60
+
+
+def _recorded_match(g: Graph, t: dict, taken: set[int]):
+    """The session `swarm.sh` already recorded for this transcript, if any: same agent, a
+    wall-clock window (which includes the CLI's start-up and shutdown) containing the
+    transcript's up to WINDOW_SLACK_S, and of those the closest in start and end time (short
+    sessions run back to back, so several rows can fit the slack). Covers rows recorded before
+    session ids were stored, and sessions killed by the time limit (unparsed, zero tokens)."""
+    if not t["agent"]:
+        return None
+    rows = g.conn.execute(
+        "SELECT id, parsed, started, ended FROM sessions WHERE transcript IS NULL AND agent=? AND started<=?"
+        " AND ended>=? AND run NOT LIKE 'imported-%'", (t["agent"], t["start"] + WINDOW_SLACK_S,
+                                                        t["end"] - WINDOW_SLACK_S)).fetchall()
+    rows = [r for r in rows if r[0] not in taken]
+    if not rows:
+        return None
+    best = min(rows, key=lambda r: abs(r[2] - t["start"]) + abs(r[3] - t["end"]))
+    taken.add(best[0])
+    return best[:2]
+
+
+def remove_imported(g: Graph) -> int:
+    """Delete every `imported-…` session (and its attribution), e.g. to redo an import that
+    double-counted sessions swarm.sh had already recorded."""
+    ids = [r[0] for r in g.conn.execute("SELECT id FROM sessions WHERE run LIKE 'imported-%'")]
+    with g.tx():
+        for i in ids:
+            g.conn.execute("DELETE FROM session_roots WHERE session_id=?", (i,))
+            g.conn.execute("DELETE FROM sessions WHERE id=?", (i,))
+    return len(ids)
+
+
 def import_transcripts(g: Graph, directory, gap_s: float = 180, dry_run: bool = False) -> list[dict]:
-    """Record token usage of swarm sessions found in Claude Code transcripts, skipping
-    sessions already recorded. Sessions are grouped into runs by start-time gaps > gap_s.
-    Cost isn't in transcripts, so imported sessions have cost 0."""
+    """Record token usage of swarm sessions found in Claude Code transcripts, without counting a
+    session twice. A transcript whose session swarm.sh already recorded (matched by session id, or
+    for older rows by agent and time window) is only linked to that row; if that row is unparsed
+    (the session was killed, e.g. by the time limit, and reported nothing) its tokens are filled in
+    from the transcript (`action` = "filled"). Other sessions are inserted (`action` = "inserted"),
+    grouped into runs by start-time gaps > gap_s. Cost isn't in transcripts, so it stays 0."""
     have = {r[0] for r in g.conn.execute("SELECT transcript FROM sessions WHERE transcript IS NOT NULL")}
     found = [t for t in (read_transcript(f) for f in sorted(Path(directory).glob("*.jsonl"))) if t]
     found = sorted((t for t in found if t["session"] not in have), key=lambda t: t["start"])
+    fresh, taken = [], set()
+    for t in found:
+        m = _recorded_match(g, t, taken)
+        if m is None:
+            fresh.append(t)
+        elif not dry_run and m[1]:      # recorded with its real usage and cost: link only
+            g.conn.execute("UPDATE sessions SET transcript=? WHERE id=?", (t["session"], m[0]))
+        elif not m[1]:
+            t["fill"] = m[0]
+            fresh.append(t)
+    g.conn.commit()
+    found = fresh
     run, last = None, None
     for t in found:
         if last is None or t["start"] - last > gap_s:
@@ -265,7 +316,19 @@ def import_transcripts(g: Graph, directory, gap_s: float = 180, dry_run: bool = 
             roots.update(roots_of(g, cid))
         t["roots"] = sorted(g.card_by_id(r)["name"] for r in roots)
         out.append(t)
+        t["action"] = "filled" if t.get("fill") else "inserted"
         if dry_run:
+            continue
+        if t.get("fill"):
+            with g.tx():
+                g.conn.execute(
+                    "UPDATE sessions SET input_tokens=?, cache_creation_tokens=?, cache_read_tokens=?,"
+                    " output_tokens=?, num_turns=?, model=?, transcript=? WHERE id=?",
+                    (t["input_tokens"], t["cache_creation_tokens"], t["cache_read_tokens"], t["output_tokens"],
+                     t["responses"], t["model"], t["session"], t["fill"]))
+                if not g.conn.execute("SELECT 1 FROM session_roots WHERE session_id=?", (t["fill"],)).fetchone():
+                    for r in roots:
+                        g.conn.execute("INSERT INTO session_roots VALUES (?,?,?)", (t["fill"], r, 1 / len(roots)))
             continue
         with g.tx():
             cur = g.conn.execute(
