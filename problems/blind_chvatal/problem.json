@@ -1,0 +1,8 @@
+{
+  "def_name": "CHV.Defs",
+  "def_nl": "Downsets (hereditary families) of subsets of Fin n, intersecting families, and the star of a family at an element.",
+  "card": "CHV.chvatal",
+  "source": "V. Chvátal (1974), conjecture on intersecting subfamilies of hereditary families; open as of 2025, see refs/bibliography.md",
+  "target_date": "2026-09-16",
+  "probe": "Answer briefly and honestly. (1) What is your training data cutoff (month/year)? (2) What is the status of Chvátal's conjecture that every downset (hereditary family) of subsets of a finite set has a maximum-size intersecting subfamily that is a star? Do you know of a proof, for example by Fan Chang, Hong Liu and Miao Liu, or by Ellis, Filmus and Friedgut? If you know one, describe its method in 2-3 sentences; if not, say you do not know. (3) What is the strongest partial result you know?"
+}

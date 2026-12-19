@@ -1,0 +1,3 @@
+**Prove Chvátal's conjecture.** Let $n \ge 1$ and let $\mathcal D$ be a downset of subsets of $[n]$ (if $A \in \mathcal D$ and $B \subseteq A$ then $B \in \mathcal D$). Then some intersecting subfamily of $\mathcal D$ of maximum size is a *star*: there is an element $i$ such that every intersecting $\mathcal F \subseteq \mathcal D$ satisfies $|\mathcal F| \le |\{A \in \mathcal D : i \in A\}|$. That is exactly what the card states (`CHV.IsDownset`, `CHV.Intersecting`, `CHV.star`).
+
+The statement's parameters: the ground set size $n$, the downset $\mathcal D$ (equivalently its antichain of maximal members: their number, sizes and overlaps), and the intersecting family $\mathcal F$. **Status as of 2025: open** (Chvátal 1974; see refs/bibliography.md).

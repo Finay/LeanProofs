@@ -1,0 +1,8 @@
+{
+  "def_name": "WOW.Defs",
+  "def_nl": "Graph invariants for WOWII conjecture 402: 2-domination number and the quantities on the right-hand side.",
+  "card": "WOW.conjecture402",
+  "source": "E. DeLaVina, Written on the Wall II (Graffiti.pc), Conjecture 402; open (register, Dec 2026). Lean statement adapted from google-deepmind/formal-conjectures (Apache-2.0).",
+  "target_date": "2026-12-16",
+  "probe": "Answer briefly and honestly. (1) What is your training data cutoff (month/year)? (2) Do you know the status of Written on the Wall II (Graffiti.pc) Conjecture 402, a bound on the 2-domination number gamma_2(G) of connected graphs? If you know a proof or counterexample, state it; if not, say you do not know."
+}

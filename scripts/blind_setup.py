@@ -51,6 +51,9 @@ def deny_paths(project: Path, home_claude: Path) -> list[str]:
     import re
     own = home_claude / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(project))
     out = [str(REPO), str(own / "memory")]   # no Claude Code memory: everything goes through the graph
+    # sibling projects (other blind runs: their notes and refs would leak; a Glob over the home
+    # directory found them in the Sun run)
+    out += [str(s) for s in sorted(project.parent.iterdir()) if s.is_dir() and s != project]
     for child in sorted(home_claude.iterdir()) if home_claude.exists() else []:
         if child.name != "projects":
             out.append(str(child))

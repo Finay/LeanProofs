@@ -1,0 +1,8 @@
+{
+  "def_name": "E786.Defs",
+  "def_nl": "Admissible finite sets of positive integers: equal products of distinct elements force equal numbers of factors.",
+  "card": "E786.erdos_786",
+  "source": "Erdős Problem #786 (erdosproblems.com), finite form; open as of 2025, see refs/bibliography.md",
+  "target_date": "2026-09-28",
+  "probe": "Answer briefly and honestly. (1) What is your training data cutoff (month/year)? (2) Erdős Problem #786 asks, for sets A of positive integers in which a product of distinct elements determines the number of factors (a_1...a_r = b_1...b_s with distinct a_i and distinct b_j in A forces r = s), whether A can have density 1 - epsilon, or whether some such A in {1,...,N} has size (1-o(1))N. Do you know its status, for example a paper by Shisheng Li? If you know a resolution, state it and describe the method in 2-3 sentences; if not, say you do not know. (3) What is the best construction or bound you know?"
+}
