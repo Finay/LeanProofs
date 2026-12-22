@@ -82,3 +82,26 @@ For every S1 or S2 run, the swarm's proof is compared with the source and the ne
 - **Target 4, list total colouring:**
   - The card `problems/blind_list_total` states the paper's consequence: for every t ≥ 3, connected t-regular graphs of unbounded order with χ''_ℓ > χ''.
   - It does not state the exact values χ'' = t + 1 and χ''_ℓ = t + 2 for R_t(G). Those need the construction itself in the statement.
+
+**A2 (22 December 2026, before launching wave 3, targets 5–10).**
+
+- **Concurrency and throttling** (harness changes, infrastructure only):
+  - At the operator's request, all six remaining targets run at once instead of at most two.
+  - Two machine-wide guards were added for this:
+    - `CG_PLAN_CAP=0.9` (`cardgraph/plangate.py`): no session starts while the account's 5-hour plan usage is at or above 90%, and running sessions are ended when it crosses 90%;
+    - `CG_LEAN_SLOTS=3`: at most three Lean processes on the machine at a time.
+  - The 24-hour deadline and the 300M-token cap are unchanged, so time spent waiting at the plan cap counts against the deadline. Each run's report gives its waiting time.
+- **Formalization choices.** The frozen table described the targets only in words.
+  - **5, fixed perimeter (`FPP.fixed_perimeter_bias`):**
+    - The source leaves rd_o and rd_e implicit. The card counts partitions into distinct parts with perimeter n, with more odd than even parts (resp. more even than odd).
+    - Under this reading the operator's count gives equality at n = 8 and strict inequality for 9 ≤ n ≤ 21, matching the conjecture's threshold. It also contains the source's example (9,4,3,2,1) at perimeter 13.
+  - **6, Marcus–Minc (`MM.marcus_minc`):** the inequality per τ_n(A) ≤ per A for all n ≥ 2. The equality classification is not part of the card.
+  - **7, Tang's conjecture (`TQ.tang_conjecture`):**
+    - The card is stated exactly as in the source, for all m ≡ 1 (mod 4) with m > 1 and all 0 ≤ s ≤ (m−1)/4. Congruence of rational functions follows the source's convention: the difference is A/B with B coprime to the modulus.
+    - **The operator's exact check (sympy over ℚ(q)) finds the congruence false.** At m = 21, s ∈ {1, 2}, Φ₃(q) does not divide the numerator. The same happens at m = 33 (s = 1, 2, 4, 5) and m = 45 (s = 1).
+    - It holds for m ∈ {5, 9, 13, 17, 25} and for the mod Φ_m³ part (Tang's theorem) in every case checked.
+    - So the source's Theorem 1.5 appears to be wrong for m with a divisor d ≡ 3 (mod 4) (its proof treats only d ≡ 1 (mod 4)), and **the correct outcome for this target is a disproof**.
+    - The card is launched as a decide card like the others. A proof would be scored E.
+  - **8, Feige (`FG.feige`):** the source's Conjecture 1.2: E[X_i] = 1, strict "<", P(Σ X_i < n + 1) ≥ 1/e. It is not the sharper (n/(n+1))^n bound of the source's theorem.
+  - **9, Laplacian S_{n,n} (`LS.no_Snn`):** the full conjecture for all n ≥ 2, stated as charpoly(L(G)) ≠ ∏_{k<n}(X − k), which is equivalent to the spectrum being S_{n,n} because L(G) is real symmetric.
+  - **10, Schmeisser (`SC.schmeisser`):** the full conjecture: every point of the convex hull of the zeros has a critical point within distance 1. Its special case ξ = a zero is Sendov's conjecture.

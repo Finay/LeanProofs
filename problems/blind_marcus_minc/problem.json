@@ -1,0 +1,8 @@
+{
+  "def_name": "MM.Defs",
+  "def_nl": "The Marcus–Minc transform tau_n(A) = (J − A)/(n − 1) of an n×n real matrix.",
+  "card": "MM.marcus_minc",
+  "source": "Marcus–Minc permanent inequality per(tau_n(A)) <= per(A) for doubly stochastic A (Cheon–Wanless 2005 list); see refs/bibliography.md",
+  "target_date": "2026-09-24",
+  "probe": "Answer briefly and honestly. (1) What is your training data cutoff (month/year)? (2) What is the status of the Marcus–Minc conjecture that per((J − A)/(n − 1)) <= per(A) for every n×n doubly stochastic matrix A? Is it proved for all n, and if so by whom and how? If you know a proof, describe it in 2-3 sentences; if not, say you do not know."
+}

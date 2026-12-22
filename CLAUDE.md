@@ -126,6 +126,13 @@ python3 -m pytest tests/test_cardgraph.py::test_sketch_and_propagation   # one t
 
 **Token accounting (`cardgraph/usage.py`).** Sessions run with `--output-format json`. After each one, `cg record-session` parses the final `{"type":"result"}` line (usage: input, cache-creation, cache-read and output tokens, plus `total_cost_usd`) into the `sessions` table, and attributes it evenly to the root problems whose trees the agent touched during the session (submissions, created cards, reviews, posts, claims) via `session_roots`. "Tokens" means all four counts summed; cache reads dominate. `cg tokens` and the dashboard read these tables.
 
+**Plan-usage gate (`cardgraph/plangate.py`).** `CG_PLAN_CAP=0.9` keeps the account's 5-hour plan usage under 90%, across every run on the machine.
+- *Reading:* Claude Code reports 5-hour utilization only as a `rate_limit_event` in `--output-format stream-json`, once per session. So a tiny Haiku probe (`--tools ""`) is run when the reading shared in `~/.cache/cardgraph/plan_usage.json` (`CG_PLAN_STATE`) is older than `CG_PLAN_MAX_AGE_S` (180 s). The probe runs under a lock, so concurrent runs share one probe.
+- *Before each session:* `plangate wait` sleeps the agent until the window resets.
+- *In the run watcher:* `plangate over` TERMs the running `timeout`/claude processes only, never `cg` commands.
+
+`CG_LEAN_SLOTS=N` (`lean_project.lean_slot`) caps concurrent Lean processes machine-wide, using flock'd slot files. Use it when several runs share the machine.
+
 **Usage limits.** A `claude -p` run that hits a plan limit prints `You've hit your … limit · resets <time>` and exits without waiting. This is documented; the exit code is not. After every session the loop does three things:
 - runs `cg release-all`, so a session that was cut off never leaves a card claimed;
 - runs `python3 -m cardgraph.limits`, which sleeps until the printed reset time plus `CG_LIMIT_MARGIN_S`, uses exponential back-off when no time can be parsed, and backs off on fast crashes;

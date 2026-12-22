@@ -34,6 +34,8 @@
 #   CG_TOKEN_CAP, CG_DEADLINE_SECONDS (overrides hours), CG_ROOT (project dir),
 #   CG_CLAUDE (claude binary), CG_LIMIT_MARGIN_S (extra wait after a reset, default 120),
 #   CG_SESSION_MAX_S (wall-clock limit per session, default 10800; never past the run deadline).
+#   CG_PLAN_CAP (e.g. 0.9: keep the account's 5-hour plan usage under this share, across all runs;
+#   see cardgraph/plangate.py), CG_LEAN_SLOTS (max concurrent Lean processes on the machine).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT="${CG_ROOT:-$ROOT}"
@@ -168,6 +170,16 @@ run_agent() {
     if "$CG" frontier --claimed --flagged --limit 1 2>/dev/null | grep -q "frontier is empty"; then
       echo "[$(stamp)] frontier empty; $name exiting" >> "$log"; break
     fi
+    # Plan-usage gate (CG_PLAN_CAP, e.g. 0.9): don't start a session while the account's 5-hour
+    # window is at or over the cap; sleep until it resets. The reading is shared by all runs.
+    if [[ -n "${CG_PLAN_CAP:-}" ]]; then
+      decision=$(PYTHONPATH="$ROOT" python3 -m cardgraph.plangate wait --cap "$CG_PLAN_CAP" 2>>"$log" || echo "0 plangate failed")
+      wait=${decision%% *}
+      if (( wait > 0 )); then
+        echo "[$(stamp)] pausing ${wait}s: ${decision#* }" >> "$log"
+        sleep_until_deadline_or "$wait"; continue
+      fi
+    fi
     # A pending model escalation goes first (only granted while usage remains; see escalation.py).
     # Reviewers and skeptics don't take escalations: those are for the agents that build proofs.
     esc=""
@@ -258,7 +270,7 @@ run_agent() {
       --output "$out" ${brief_id:+--brief "$brief_id"} >> "$log" 2>&1 || echo "[$(stamp)] could not record session usage" >> "$log"
     if (( rc == 124 || rc == 137 || rc == 143 )); then
       # A killed session reports no usage; fill it from its transcript now, so the token cap sees it.
-      if (( rc == 143 )); then echo "[$(stamp)] session ended early (run finished); backfilling its usage from the transcript" >> "$log"
+      if (( rc == 143 )); then echo "[$(stamp)] session ended early by the run watcher (run finished or plan cap); backfilling its usage from the transcript" >> "$log"
       else echo "[$(stamp)] session hit the ${max_s}s wall-clock limit; backfilling its usage from the transcript" >> "$log"; fi
       "$CG" import-usage >> "$log" 2>&1 || echo "[$(stamp)] import-usage failed; run cg import-usage by hand" >> "$log"
     fi
@@ -272,7 +284,8 @@ run_agent() {
     # The escalation model hit its own limit: the request is requeued and this agent
     # just carries on with the default model, without pausing.
     if [[ "$esc_note" == *"model-limit"* ]]; then sleep 5; continue; fi
-    # Ended on purpose by the run watcher (every root settled): no back-off; the loop top exits.
+    # Ended on purpose by the run watcher (every root settled, or the plan cap): no back-off; the
+    # loop top exits or waits at the plan gate.
     (( rc == 143 )) && continue
     decision=$(PYTHONPATH="$ROOT" python3 -m cardgraph.limits "$out" "$rc" \
                "$(printf '%.0f' "$(echo "$end - $start" | bc)")" "$backoff" 2>>"$log" || echo "300 300 limits helper failed")
@@ -318,6 +331,11 @@ echo "started $N agents for run $RUN_ID (pids in $PIDS); deadline $(date -d "@$D
     if "$CG" frontier --claimed --flagged --limit 1 2>/dev/null | grep -q "frontier is empty"; then
       echo "[$(stamp)] nothing left to do; ending running sessions" >> "$PROJECT/.cg/swarm.out"
       for pid in "${agents[@]}"; do pkill -TERM -P "$pid" 2>/dev/null || true; done
+    elif [[ -n "${CG_PLAN_CAP:-}" ]] && PYTHONPATH="$ROOT" python3 -m cardgraph.plangate over --cap "$CG_PLAN_CAP" 2>/dev/null; then
+      # Over the plan cap: end the running claude sessions only (not cg commands); the loops then
+      # wait at the gate until the window resets.
+      echo "[$(stamp)] plan 5h usage at the cap ($CG_PLAN_CAP); ending running sessions" >> "$PROJECT/.cg/swarm.out"
+      for pid in "${agents[@]}"; do pkill -TERM -x timeout -P "$pid" 2>/dev/null || true; done
     fi
   done
 ) >/dev/null 2>&1 &

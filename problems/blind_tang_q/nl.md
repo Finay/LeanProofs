@@ -1,0 +1,6 @@
+**Prove or disprove Tang's q-supercongruence conjecture (a q-analogue related to Van Hamme's (G.2)).** Notation (all in `TQ`): $(a;b)_n=\prod_{k<n}(1-ab^k)$ (`poch`), $[n]=1+q+\dots+q^{n-1}$ (`qint`, `qintPoly`), $\Phi_m(q)$ the $m$-th cyclotomic polynomial. For an integer $m>1$ with $m\equiv1\pmod 4$, $g=(m-1)/4$ and $0\le s\le g$, let
+$$L(m,s)=\sum_{n=s}^{g}[8n+1]\frac{(q;q^4)_{n-s}(q;q^4)_{n+s}(q;q^4)_n^2}{(q^4;q^4)_{n-s}(q^4;q^4)_{n+s}(q^4;q^4)_n^2}\,q^{2n}\quad(\texttt{lhs}),$$
+$$R(m,s)=[m+4s]\frac{(q;q^4)_s^2(q;q^4)_{g+s}(q^2;q^4)_{g-s}}{(q^4;q^4)_s^2(q^4;q^4)_{g+s}(q;q^4)_{g-s}}\,q^{3s-g}\quad(\texttt{rhs}).$$
+The card claims $L(m,s)\equiv R(m,s) \pmod{[m]\,\Phi_m(q)^2}$ for **all** such $m$ and $s$. Here $R\equiv S \pmod M$ (`TQ.Cong`) means $R-S=A/B$ with polynomials $A,B\in\mathbb{Q}[q]$, $B$ coprime to $M$ and $M\mid A$. The parameters are $m$ (prime or composite, its divisors $d>1$ and their residues mod 4) and $s$.
+
+**Either outcome settles it:** prove the card, or disprove it with a Lean proof of its negation (`./cg verify TQ.tang_conjecture FILE --disprove`). **Status as of 2025: see refs/bibliography.md.**

@@ -1,0 +1,5 @@
+**Prove or disprove a parity bias for fixed-perimeter partitions into distinct parts.** The *perimeter* of a partition is its largest hook length: for a partition into distinct parts with largest part $\pi_1$ and $r$ parts it is $\pi_1 + r - 1$. Let $rd_o(n)$ (`FPP.rdOdd`) be the number of partitions into distinct parts **with perimeter $n$** (not partitions *of* $n$) that have more odd parts than even parts, and $rd_e(n)$ (`FPP.rdEven`) the number with more even parts than odd parts.
+
+The card claims $rd_o(n) > rd_e(n)$ for every $n \ge 9$. Small values (computed): $(rd_o, rd_e) = (8, 8)$ at $n = 8$, $(15, 9)$ at $n = 9$, $(22, 20)$ at $n = 10$, $(103, 72)$ at $n = 13$. The parameters are $n$, the largest part, the number of parts and the parity profile.
+
+**Either outcome settles it:** prove the card, or disprove it with a Lean proof of its negation (`./cg verify FPP.fixed_perimeter_bias FILE --disprove`). **Status as of 2025: see refs/bibliography.md.**

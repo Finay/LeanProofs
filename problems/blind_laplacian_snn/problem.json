@@ -1,0 +1,8 @@
+{
+  "def_name": "LS.Defs",
+  "def_nl": "The polynomial prod_{k<n} (X − k), the characteristic polynomial of the spectrum {0,1,...,n−1}.",
+  "card": "LS.no_Snn",
+  "source": "Fallat–Kirkland–Molitierno–Neumann 2005: the S_{n,n} conjecture (no graph has Laplacian spectrum {0,...,n-1}); see refs/bibliography.md",
+  "target_date": "2026-09-22",
+  "probe": "Answer briefly and honestly. (1) What is your training data cutoff (month/year)? (2) What is the status of the Laplacian S_{n,n} conjecture, that no simple graph on n vertices has Laplacian spectrum {0,1,...,n-1}? For which n was it known, and has it been proved for all n, for example by Johnston? If you know a proof, describe it in 2-3 sentences; if not, say you do not know."
+}

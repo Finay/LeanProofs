@@ -20,6 +20,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -115,6 +116,34 @@ lean_lib Solutions where
 """
 
 
+@contextmanager
+def lean_slot():
+    """Hold one of `CG_LEAN_SLOTS` machine-wide slots while Lean runs (unset or 0: no limit).
+    Several runs at once each have agents compiling against Mathlib (a few GB each); the slots
+    are flock'd files shared by every project, so the total stays bounded."""
+    n = int(os.environ.get("CG_LEAN_SLOTS", "0") or 0)
+    if n <= 0:
+        yield
+        return
+    d = Path(os.environ.get("CG_LEAN_SLOT_DIR", Path.home() / ".cache" / "cardgraph" / "lean-slots"))
+    d.mkdir(parents=True, exist_ok=True)
+    while True:
+        for k in range(n):
+            fh = open(d / f"slot-{k}.lock", "w")
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                fh.close()
+                continue
+            try:
+                yield
+            finally:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+                fh.close()
+            return
+        time.sleep(1)
+
+
 class LakeRunner:
     """Runs lake in a project directory. Tests substitute a fake."""
 
@@ -123,11 +152,12 @@ class LakeRunner:
         self.timeout_s = timeout_s
 
     def _run(self, args: list[str]) -> tuple[bool, str]:
-        try:
-            p = subprocess.run([find_lake(), *args], cwd=self.project, capture_output=True,
-                               text=True, timeout=self.timeout_s)
-        except subprocess.TimeoutExpired:
-            return False, f"TIMEOUT after {self.timeout_s}s"
+        with lean_slot():
+            try:
+                p = subprocess.run([find_lake(), *args], cwd=self.project, capture_output=True,
+                                   text=True, timeout=self.timeout_s)
+            except subprocess.TimeoutExpired:
+                return False, f"TIMEOUT after {self.timeout_s}s"
         return p.returncode == 0, (p.stdout + p.stderr)
 
     def build(self, module: str) -> tuple[bool, str]:

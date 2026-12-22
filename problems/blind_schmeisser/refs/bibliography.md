@@ -1,0 +1,6 @@
+# Background (state of knowledge as of 2025)
+
+- **Sendov's conjecture (1958):** if all zeros of $p$ ($\deg p\ge2$) lie in the closed unit disk, each zero $a$ has a critical point within distance $1$. Known for degree $\le 8$ (Brown–Xiang 1999), for zeros on or near the unit circle, and for all sufficiently large degree (Tao 2020, with an ineffective threshold). Open in general as of 2025.
+- **Schmeisser (1977)** conjectured the stronger statement on this card (every point of the convex hull of the zeros, not just the zeros). Known for degree $\le4$ (Schmeisser 1969), degree $5$ (Gács 1971), when every vertex of the hull lies on the unit circle or the hull is a triangle (Schmeisser 1977), and for trinomials. For $\xi$ the centroid of the zeros there are explicit bounds (Pawłowski 1998).
+- **A stronger "disk" conjecture** (Goodman–Rahman–Ratti 1969; Schmeisser 1969): for each zero $a$, some critical point lies in the disk $|\zeta-a/2|\le1-|a|/2$. It fails in degrees 6, 8, 10, 12 (Miller 1990).
+- **Tools:** Gauss–Lucas, the identity $\sum_k 1/(a-\zeta_k)=\frac{p''(a)}{2p'(a)}$-type relations and $\frac{p'}{p}=\sum 1/(z-z_j)$, Grace–Walsh–Szegő coincidence theorem, apolarity, Walsh's two-circle theorem, variance-type inequalities for critical points; numerical exploration (the sandbox has Python with numpy).

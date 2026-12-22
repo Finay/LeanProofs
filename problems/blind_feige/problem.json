@@ -1,0 +1,8 @@
+{
+  "def_name": "FG.Defs",
+  "def_nl": "Hypotheses of Feige's inequality: independent, measurable, nonnegative, integrable real random variables X_0..X_{n-1}, each with mean 1.",
+  "card": "FG.feige",
+  "source": "U. Feige, SIAM J. Comput. 2006: conjectured constant 1/e for P(sum X_i < n+1); see refs/bibliography.md",
+  "target_date": "2026-07-27",
+  "probe": "Answer briefly and honestly. (1) What is your training data cutoff (month/year)? (2) What is the status of Feige's conjecture that P(X_1 + ... + X_n < n + 1) >= 1/e for independent nonnegative random variables with mean 1? What is the best known constant, and has it been proved? Do you know of a proof by Nie and Wei, or one using Vlassis–Thomas mergers? If you know a proof, describe it in 2-3 sentences; if not, say you do not know."
+}

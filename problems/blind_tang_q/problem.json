@@ -1,0 +1,8 @@
+{
+  "def_name": "TQ.Defs",
+  "def_nl": "q-shifted factorials, q-integers, congruence of rational functions modulo a polynomial, and the two sides of Tang's q-supercongruence.",
+  "card": "TQ.tang_conjecture",
+  "source": "N. Tang, Bull. Aust. Math. Soc. 2023, Conjecture 4.1 (mod [m]Phi_m(q)^2); see refs/bibliography.md",
+  "target_date": "2026-10-10",
+  "probe": "Answer briefly and honestly. (1) What is your training data cutoff (month/year)? (2) N. Tang (2023) proved a q-supercongruence related to Van Hamme's (G.2) supercongruence modulo Phi_m(q)^3 with an extra parameter s, and conjectured it holds modulo [m]Phi_m(q)^2 (Conjecture 4.1). Do you know the status of this conjecture, for example work by Karmakar and Jana? Is it true for all m ≡ 1 mod 4? If you know, describe the answer in 2-3 sentences; if not, say you do not know."
+}

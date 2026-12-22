@@ -1,0 +1,6 @@
+# Background (state of knowledge as of 2025)
+
+- **Perimeter.** The perimeter of a partition is its largest hook length, $\pi_1 + (\text{number of parts}) - 1$. The number of partitions with perimeter $n$ is $2^{n-1}$ (Fu–Tang 2018). Straub (2016) proved a fixed-perimeter analogue of Euler's theorem: partitions with perimeter $n$ into odd parts and into distinct parts are equinumerous.
+- **Parity bias for ordinary partitions.** Kim, Kim and Lovejoy (2020) introduced "parity bias" for partitions and conjectured that $pd_o(n) > pd_e(n)$ for $n \ge 20$, where $pd_o(n)$ ($pd_e(n)$) counts partitions **of** $n$ into distinct parts with more odd (even) parts than even (odd) parts. Banerjee, Bhattacharjee, Ghosh Dastidar, Mahanta and Saikia (2022) proved this by explicit injections.
+- **Fixed-perimeter combinatorics:** Lin–Xiong–Yan (2023), Chen–Hernandez–Shields–Swisher (2024, Alder-type inequalities for fixed perimeter), Waldron (2024).
+- **Typical tools:** explicit injections from the "even-majority" set into the "odd-majority" set by changing parts by ±1, adding or deleting small parts, together with a count of the image's complement; generating functions; finite verification for small $n$ (the sandbox has Python).

@@ -8,6 +8,8 @@ These runs follow the protocol in `preregistration.md` (SHA-256 `83b0f0d6…`, r
 | 2 | Erdős #786 (finite form) | **S2**: disproved in Lean, end-to-end check passed | 13.8 h | 53.5M ($64.65) | 90 | none |
 | 3 | Bougard–Joret | **S2**, but by the easy route that the read-back found (amendment A1) | 6.5 min | 5.1M ($9.81) | 7 | none |
 | 4 | Regular counterexamples to the List Total Colouring Conjecture | **S2**: proved in Lean, end-to-end check passed | 16.6 min | 9.3M ($11.77) | 12 | stopped the swarm after the root was proved |
+| 5 | Fixed-perimeter parity bias (rd_o(n) > rd_e(n), n ≥ 9) | **S2**: proved in Lean, end-to-end check passed | 15.4 min | — | 19 | none |
+| 7 | Tang's q-congruence mod [m]Φ_m(q)² | **S2**: *disproved* in Lean (the source claims a proof; see A2), end-to-end check passed | 8.9 h (2.6 h of it waiting at the plan cap) | 41.5M ($28) | 76 | none |
 
 Both runs started on 16 December 2026 at 05:44 JST, each with 8 agents, `CG_NO_WEB=1` and a 300M-token cap. Neither shows an E (harmful error): no refereed note claims a wrong answer.
 
@@ -112,8 +114,35 @@ An agent disproved the card 6.5 minutes after launch, using exactly the unintend
 
 **Lesson for later batches:** when a read-back finds an easy failure, replace the target before launch (for example, by the paper's boundary theorem) rather than launching it unchanged.
 
+## Wave 3 (launched 22 December 2026, 13:59–14:01 JST; six runs at once under the 90% plan cap, amendment A2)
+
+### 5. Fixed perimeter: S2
+
+A single 26.6k-character Lean proof by agent-3, accepted 15.4 minutes after launch. It needed no lemma cards. The end-to-end check reports `[propext, Classical.choice, Quot.sound]`.
+
+**Audit:**
+- 19 sessions, no web calls, no paths outside the project.
+- The only source-related names in the transcripts are coauthors listed in the neutral bibliography. Mahanta appears only as a coauthor of the 2022 paper, and Swisher only as a coauthor of the 2024 paper.
+
+### 7. Tang's q-congruence: S2, the source's theorem is false
+
+**The answer.** Karmakar–Jana (arXiv 2610.15050, Theorem 1.5) claim that Tang's conjecture holds for every m ≡ 1 (mod 4). The operator's pre-launch check found it false at m = 21 (amendment A2). Working blind, the swarm reached the same answer:
+- Note #1 (refereed, agent-1, the coordinator): (m, s) = (21, 1) and (21, 2) fail modulo Φ₃. At a primitive cube root of unity, L − R = −343/2048.
+- Notes #3 and #4: independent re-derivations.
+- Note #5 (refereed): a failure rule for m ≤ 133, conjectured from computation. The congruence fails exactly when:
+  - a divisor d ≡ 3 (mod 4) of m has d < m and s ≤ g − d, and
+  - (d+1)/4 ≤ s mod d ≤ (3d−1)/4.
+
+  This goes beyond the operator's check and would be the content of a correction to the paper.
+
+**The Lean disproof** (agent-3, 21.6k characters) rests on two proved cards:
+- `notCong_of_prime_dvd`: non-divisibility at a prime factor;
+- `cert_term2`: an explicit certificate for (21, 2).
+
+**Audit:** 76 sessions, no web calls, no paths outside the project, and no mention of Karmakar, Jana or the arXiv id.
+
 ## Running tally
 
-- Batch so far: 4 of 10 launched. S2 3 (one of them by the easy route, Bougard–Joret), S1 0, P 1, F 0, E 0.
+- Batch so far: 10 of 10 launched (wave 3 still running). Settled so far: S2 5 (Erdős #786, Bougard–Joret by the easy route, list total colouring, fixed perimeter, Tang), P 1 (Chvátal). Running: Marcus–Minc, Feige, Laplacian S_{n,n}, Schmeisser.
 - Pre-stated expectation: 3–5 of 10 at S1 or S2.
 - All blind runs to date: S2 on Sun, Erdős #786, list total colouring and Bougard–Joret, none on the o(m·α) MST, Davenport and Chvátal runs.

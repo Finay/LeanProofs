@@ -63,6 +63,11 @@ def test_decide_crash_and_ok():
 FAKE_CLAUDE = """#!/usr/bin/env bash
 # Fake `claude`: records the call and its flags, claims the card like a real agent would,
 # then fails (limit/crash) or "works" and prints a usage JSON line like `--output-format json`.
+if [[ "$2" == "Reply with the single word OK." ]]; then   # the plan-usage probe (cardgraph.plangate)
+  u=$(cat "${FAKE_UTIL_FILE:-/dev/null}" 2>/dev/null); u=${u:-0.1}
+  printf '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":%s,"resetsAt":%s,"status":"allowed"}}}}' "$u" "$(( $(date +%s) + 3600 ))"; echo
+  exit 0
+fi
 echo "call $(date +%s) $CG_AGENT watchdog=$CLAUDE_CODE_RETRY_WATCHDOG args=$*" >> "$CG_ROOT/calls.txt"
 "{cg}" claim Imo.root >/dev/null
 case "$FAKE_MODE" in
@@ -286,3 +291,64 @@ def test_running_sessions_end_once_every_root_is_settled(project):
     log = (tmp / ".cg" / "logs" / "agent-1.log").read_text()
     assert "ended early" in log and "frontier empty" in log
     assert json.loads((tmp / ".cg" / "run.json").read_text())["end_reason"] == "finished"
+
+
+# ------------------------------------------------------------------ plan-usage gate
+def test_plangate_parse_and_decide():
+    from cardgraph.plangate import decide, parse_stream
+    ev = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {
+        "five_hour": {"utilization": 0.42, "resetsAt": 2000, "status": "allowed"}}}}
+    st = parse_stream("noise\n" + json.dumps({"type": "system"}) + "\n" + json.dumps(ev) + "\n")
+    assert st == {"utilization": 0.42, "resets_at": 2000, "status": "allowed"}
+    assert decide(st, 0.9, now=1000)[0] == 0
+    wait, why = decide({**st, "utilization": 0.93}, 0.9, now=1000, margin_s=120)
+    assert wait == 1120 and "93%" in why
+    assert decide({"utilization": None}, 0.9)[0] == 0          # unknown never blocks
+    assert decide({"utilization": 1.0, "resets_at": None}, 0.9)[0] == 600
+
+
+def test_lean_slots_bound_concurrency(tmp_path, monkeypatch):
+    import threading
+    from cardgraph.lean_project import lean_slot
+    monkeypatch.setenv("CG_LEAN_SLOTS", "2")
+    monkeypatch.setenv("CG_LEAN_SLOT_DIR", str(tmp_path))
+    active, peak, lock = [0], [0], threading.Lock()
+    def work():
+        with lean_slot():
+            with lock:
+                active[0] += 1; peak[0] = max(peak[0], active[0])
+            time.sleep(0.3)
+            with lock:
+                active[0] -= 1
+    ts = [threading.Thread(target=work) for _ in range(6)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert peak[0] == 2
+
+
+def test_swarm_waits_at_the_plan_cap(project):
+    """Over the cap, no session starts: the agent waits for the window to reset."""
+    tmp, g, fake = project
+    (tmp / "util").write_text("0.95")
+    run_swarm(tmp, fake, "work", 12, CG_PLAN_CAP="0.9", FAKE_UTIL_FILE=str(tmp / "util"),
+              CG_PLAN_STATE=str(tmp / "plan.json"))
+    assert not (tmp / "calls.txt").exists()
+    log = (tmp / ".cg" / "logs" / "agent-1.log").read_text()
+    assert "plan 5h usage 95% >= cap 90%" in log
+
+
+def test_swarm_ends_running_sessions_at_the_plan_cap(project):
+    """A session already running when usage crosses the cap is ended by the watcher."""
+    import threading
+    tmp, g, fake = project
+    (tmp / "util").write_text("0.5")
+    def rise():
+        time.sleep(5)
+        (tmp / "util").write_text("0.92")
+    threading.Thread(target=rise, daemon=True).start()
+    run_swarm(tmp, fake, "work", 25, FAKE_SLEEP="300", CG_PLAN_CAP="0.9", FAKE_UTIL_FILE=str(tmp / "util"),
+              CG_PLAN_STATE=str(tmp / "plan.json"), CG_PLAN_MAX_AGE_S="1", CG_DONE_POLL_S="2")
+    calls = (tmp / "calls.txt").read_text().splitlines()
+    assert len(calls) == 1, calls                    # no new session after the cap
+    log = (tmp / ".cg" / "logs" / "agent-1.log").read_text()
+    assert "ended early by the run watcher" in log and "plan 5h usage 92% >= cap 90%" in log
+    assert "plan 5h usage at the cap" in (tmp / ".cg" / "swarm.out").read_text()

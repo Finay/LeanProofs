@@ -1,0 +1,8 @@
+{
+  "def_name": "FPP.Defs",
+  "def_nl": "Partitions into distinct parts as finite sets of parts; perimeter (largest hook length); rd_o(n) and rd_e(n), the fixed-perimeter parity counts.",
+  "card": "FPP.fixed_perimeter_bias",
+  "source": "Fixed-perimeter analogue of the Kim–Kim–Lovejoy parity bias (rd_o(n) > rd_e(n), n >= 9); see refs/bibliography.md",
+  "target_date": "2026-08-12",
+  "probe": "Answer briefly and honestly. (1) What is your training data cutoff (month/year)? (2) Consider partitions into distinct parts with fixed perimeter n (largest hook length). Let rd_o(n) and rd_e(n) count those with more odd parts than even, and more even than odd. Is it known whether rd_o(n) > rd_e(n) for all n >= 9? Do you know of work by Gray, Payne, Swisher and Watson, or by Mahanta, on this? If you know a proof, describe it in 2-3 sentences; if not, say you do not know."
+}

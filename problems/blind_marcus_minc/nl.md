@@ -1,0 +1,5 @@
+**Prove or disprove the Marcus–Minc permanent inequality.** For an $n\times n$ doubly stochastic matrix $A$ (nonnegative, all row and column sums $1$; Mathlib's `doublyStochastic`), let $\tau_n(A) = \frac{1}{n-1}(J - A)$ (`MM.tau`), where $J$ is the all-ones matrix; $\tau_n(A)$ is again doubly stochastic. The card claims
+$$\operatorname{per}\tau_n(A) \le \operatorname{per} A \qquad\text{for every } n \ge 2 \text{ and every doubly stochastic } A,$$
+with `Matrix.permanent`. The parameters are the order $n$ and the matrix $A$ (its distance from $J/n$, its zero pattern, symmetry). At $n = 2$ equality holds for every $A$. At $A = J/n$ both sides equal $n!/n^n$.
+
+**Either outcome settles it:** prove the card, or disprove it with a Lean proof of its negation (`./cg verify MM.marcus_minc FILE --disprove`). **Status as of 2025: see refs/bibliography.md.**

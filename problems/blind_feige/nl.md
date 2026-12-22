@@ -1,0 +1,5 @@
+**Prove or disprove Feige's conjecture on sums of independent random variables.** Let $X_1,\dots,X_n$ be independent, nonnegative random variables with $\mathbb{E}[X_i]=1$ for each $i$ (`FG.Hyp`: independence via `iIndepFun`, measurability, nonnegativity, integrability, mean exactly one). The card claims
+$$\Pr\Big[\sum_{i=1}^n X_i < n+1\Big] \;\ge\; \frac1e$$
+for every $n$ and every such family, on any probability space. Note the strict inequality inside the probability and the threshold $n+1$. The parameters are $n$ and the distributions of the $X_i$ (they need not be identically distributed, bounded or discrete). Example: $X_i = n+1$ with probability $1/(n+1)$ and $0$ otherwise gives probability $(n/(n+1))^n$, which decreases to $1/e$.
+
+**Either outcome settles it:** prove the card, or disprove it with a Lean proof of its negation (`./cg verify FG.feige FILE --disprove`). **Status as of 2025: see refs/bibliography.md.**

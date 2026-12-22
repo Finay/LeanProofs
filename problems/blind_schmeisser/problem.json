@@ -1,0 +1,8 @@
+{
+  "def_name": "SC.Defs",
+  "def_nl": "The set of zeros of a complex polynomial.",
+  "card": "SC.schmeisser",
+  "source": "G. Schmeisser 1977: every point of the convex hull of the zeros has a critical point within distance 1; see refs/bibliography.md",
+  "target_date": "2026-11-14",
+  "probe": "Answer briefly and honestly. (1) What is your training data cutoff (month/year)? (2) What is the status of Sendov's conjecture and of Schmeisser's stronger conjecture (every point of the convex hull of the zeros has a critical point within distance 1, for zeros in the closed unit disk)? Do you know of proofs by Mazur, Tang or Teng Zhang? If you know a proof, describe it in 2-3 sentences; if not, say you do not know."
+}
