@@ -72,4 +72,13 @@ For every S1 or S2 run, the swarm's proof is compared with the source and the ne
 
 ## Amendments
 
-None yet.
+**A1 (22 December 2026, before launching wave 2).** These targets were formalized as follows. The frozen table described them only in words.
+
+- **Target 3, Bougard–Joret:**
+  - The card is `problems/blind_bougard_joret`. It states the conjecture exactly as Das and Gupta state it.
+  - Before launch, the blind read-back found a second, easy failure of it at (n, α, k) = (19, 2, 10). The complement would be an 8-regular triangle-free graph on 19 vertices, and a shortest-odd-cycle count rules that out.
+  - The statement is faithful, so exclusion rule 3 doesn't apply, and the target is launched unchanged.
+  - Expect it to be easier than planned. Any correct disproof scores S2.
+- **Target 4, list total colouring:**
+  - The card `problems/blind_list_total` states the paper's consequence: for every t ≥ 3, connected t-regular graphs of unbounded order with χ''_ℓ > χ''.
+  - It does not state the exact values χ'' = t + 1 and χ''_ℓ = t + 2 for R_t(G). Those need the construction itself in the statement.

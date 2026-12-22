@@ -568,3 +568,51 @@ def test_import_clash_detected_for_namespace_wrap():
     out = ("error: Solutions/S_SUN_bridge_K3.lean:1:0: import Solutions.S_SUN_mhs_M4 failed, environment "
            "already contains 'SUNb2.mhs_I.match_1_1' from Solutions.S_SUN_mhs_M3")
     assert IMPORT_CLASH_RE.findall(out) == [("SUN_mhs_M4", "SUN_mhs_M3")]
+
+
+def test_dashboard_serves_several_projects(env, tmp_path):
+    """One dashboard serves every project under a scan dir; ?project= picks one; live runs sort first."""
+    import json as _json
+    import os
+    import shutil
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+    from cardgraph.dashboard import Projects, make_handler
+    cfg, g, mirror = env
+    card(g, mirror, "R", root=True)
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    for name, ended in (("old", 1.0), ("live", None)):
+        d = runs / name
+        shutil.copytree(cfg.root / ".cg", d / ".cg", ignore=shutil.ignore_patterns("mirror"))
+        shutil.copy(cfg.root / "cg.json", d / "cg.json")
+        (d / ".cg" / "run.json").write_text(_json.dumps(
+            {"run": name, "started": 2.0 if name == "live" else 1.0, "deadline": 9e9, "ended": ended,
+             "agents": 1}))
+        if name == "live":   # this process stands in for a live agent loop
+            (d / ".cg" / "swarm.pids").write_text(str(os.getpid()))
+    (runs / "not-a-project").mkdir()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(Projects([], [runs])))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        s = _json.load(urllib.request.urlopen(f"{base}/api/state"))
+        assert [p["id"] for p in s["projects"]] == ["live", "old"]
+        assert s["project"] == "live" and s["projects"][0]["live"] and not s["projects"][1]["live"]
+        assert s["projects"][0]["roots"] == [{"name": "R", "status": "Open"}]
+        s = _json.load(urllib.request.urlopen(f"{base}/api/state?project=old"))
+        assert s["project"] == "old" and s["roots"][0]["name"] == "R"
+        assert all(a["state"] in ("stopped", "done") for a in s["agents"])
+        d = _json.load(urllib.request.urlopen(f"{base}/api/card?project=old&name=R"))
+        assert d["name"] == "R"
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(f"{base}/api/state?project=nope")
+        assert e.value.code == 404
+        # a project added while serving shows up without a restart
+        shutil.copytree(runs / "old", runs / "new")
+        s = _json.load(urllib.request.urlopen(f"{base}/api/state"))
+        assert "new" in [p["id"] for p in s["projects"]]
+    finally:
+        srv.shutdown()

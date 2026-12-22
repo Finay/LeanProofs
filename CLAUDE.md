@@ -21,7 +21,7 @@ That run had one key lesson. Agents without shared external state "lost track of
 ./cg readback CARD && ./cg approve CARD   # blind read-back of a new root, then put it on the frontier
 ./cg metrics [ROOT]                         # per-root run metrics
 ./cg assemble ROOT --build                 # end-to-end gate (see below)
-./cg dashboard [--port 9000]               # live read-only web view of every root's tree, agents and activity
+./cg dashboard [--port 9000] [--scan ~/LeanBlind] [--project DIR]   # one live read-only web view of every run: trees, agents, activity
 #   binds 127.0.0.1 only; tailnet access is `tailscale serve --bg --https=9000 http://127.0.0.1:9000`
 #   -> https://<machine>.<tailnet>.ts.net:9000 (add it as its own HTTPS port; don't replace an existing `/` serve route)
 scripts/swarm.sh N [hours] [--token-cap 200M]   # launch N agents (detached; default 7 days, 200M-token cap); scripts/swarm.sh stop
@@ -67,8 +67,13 @@ python3 -m pytest tests/test_cardgraph.py::test_sketch_and_propagation   # one t
   - `FinalCheck.lean` with `#cg_assert_axioms ROOT`
   - `MANIFEST.json` and `PROOF-TREE.md`
 
+  A **Disproved** root assembles the same way from its accepted disproof and the Proved cards that disproof imports:
+  - there is no `Theorems/Thm_<root>.lean`;
+  - the published statement is kept, sorry'd, in `Targets/Tgt_<root>.lean`, only as the type to compare against;
+  - `FinalCheck.lean` runs `#cg_check <disproof> ROOT disprove` and then asserts the disproof's axioms.
+
   `--build` runs `lake build` there, and it fails on any extra axiom or `sorry` anywhere in the tree. The assembled project symlinks the mirror's `.lake/packages` and copies its `lake-manifest.json`, so it reuses the already-built pinned Mathlib and doesn't clone it. A clone-per-assemble raced when an agent and the operator assembled at the same moment. Afterwards, running [leanprover/comparator](https://github.com/leanprover/comparator) against a Mathlib-only statement of the root is still recommended, to confirm the statement means what was intended.
-- **`dashboard.py` + `dashboard.html`** form a read-only live view. The server opens the DB in `mode=ro` per request, derives each agent's state (working, waiting, paused, done, stopped) from `.cg/logs/agent-*.log` plus `.cg/swarm.pids`, and serves `/api/state` and `/api/card`. The page polls every 4 s and typesets each card's LaTeX with KaTeX from a CDN. It reads the HTML from disk on every request, so page edits need no restart.
+- **`dashboard.py` + `dashboard.html`** form a read-only live view. One server shows several projects (runs): the current one, each `--project DIR`, and every project under a `--scan DIR`, re-read per request so new runs appear without a restart. Every endpoint takes `?project=ID` (the directory name); `/api/state` also returns a summary of every project, live runs first, which the page shows as a run switcher (`#run=ID` in the URL). Run one dashboard rather than one per port. The server opens each DB in `mode=ro` per request, derives each agent's state (working, waiting, paused, done, stopped) from `.cg/logs/agent-*.log` plus `.cg/swarm.pids`, and serves `/api/state` and `/api/card`. The page polls every 4 s and typesets each card's LaTeX with KaTeX from a CDN. It reads the HTML from disk on every request, so page edits need no restart.
 - **Reference material:** `cards.refs` is a project-relative directory, usually `problems/<name>/refs/` (see `problems/README.md`). `Graph.refs_for` returns the card's own refs, then its ancestors' along sketch edges, nearest first. `db._migrate` adds the column to older databases; keep further schema changes additive and idempotent there. `agents/SOLVER.md` tells agents to read the refs and to search the local Mathlib source before writing lemmas.
 - **`text.py`** is pure text processing: comment/string stripping (newlines are preserved, so header line numbers stay valid), import header parsing, and name, statement and preamble validation. Card preambles may contain only imports, `open`, `set_option`, `universe` and `variable`; every `def` goes through `cg add-def`. Card preambles cannot import `Theorems.*`.
 
@@ -76,7 +81,7 @@ python3 -m pytest tests/test_cardgraph.py::test_sketch_and_propagation   # one t
 
 `scripts/swarm.sh` runs each agent as a loop of `claude -p` sessions with `CG_AGENT`/`CG_SCRATCH` set. Permissions are `--permission-mode acceptEdits` and an `--allowedTools` list (`Bash(./cg:*)`, file tools, web). The agents' playbook is `agents/SOLVER.md`. Keep it in sync with the CLI and the verifier rules whenever either changes. Optional knobs are `CG_MODEL` and `CG_SESSION_BUDGET_USD`. Logs go to `.cg/logs/`.
 
-**Runs.** `swarm.sh` detaches itself (`setsid nohup`, output in `.cg/swarm.out`) so a run outlives the Claude Code session that started it; `--foreground`/`CG_FOREGROUND=1` keeps it attached (tests use this). It refuses to start while another swarm's loops are alive. Each run gets an id and `.cg/run.json` (`run`, `started`, `deadline`, `agents`, `token_cap`, `ended`, `end_reason`), which the dashboard reads. Defaults: 7-day deadline and a 200M-token cap (`--token-cap`, `CG_TOKEN_CAP`; `0` = none). The cap is checked before each session, so a run can overshoot by at most one session per agent.
+**Runs.** `swarm.sh` detaches itself (`setsid nohup`, output in `.cg/swarm.out`) so a run outlives the Claude Code session that started it; `--foreground`/`CG_FOREGROUND=1` keeps it attached (tests use this). It refuses to start while another swarm's loops are alive. Each run gets an id and `.cg/run.json` (`run`, `started`, `deadline`, `agents`, `token_cap`, `ended`, `end_reason`), which the dashboard reads. Defaults: 7-day deadline and a 200M-token cap (`--token-cap`, `CG_TOKEN_CAP`; `0` = none). The cap is checked before each session, so a run can overshoot by at most one session per agent. Agents check the frontier only between sessions, so a watcher in `swarm.sh` polls it every `CG_DONE_POLL_S` (60 s). Once every root is settled it TERMs the running sessions (exit 143: usage backfilled, no back-off), and the loops exit; before this, solved runs kept explorers busy for hours.
 
 **Research-driven workflow** (see `research/ai_assisted_proofs/report.md`, recommendations R1–R10):
 - **R1, ladders:** `cards.after_root` makes a root a ladder stage. `Graph.roots()` only returns *live* roots, i.e. approved and not locked behind an unproved stage. When a root is proved, `cg verify` calls `ladder.write_history`, which writes `history_<slug>.md` (tree, explanations, Lean) into each successor's refs, creating `.cg/refs/<slug>` if needed.
@@ -102,7 +107,7 @@ python3 -m pytest tests/test_cardgraph.py::test_sketch_and_propagation   # one t
 - *Steering:* `cg steer` messages are prepended to every prompt.
 - *Promotion gate:* `discovery.promote` requires a refereed sketch and a proved `risky-card`.
 - *Experiments:* `cardgraph/sandbox.py` (`cg exp run`) runs Python in bubblewrap. All namespaces are unshared (so no network), system dirs are read-only, there is no /home, and `prlimit` caps CPU and memory. `tests/test_discovery.py` checks the isolation.
-- *Session limits:* every session runs under `timeout` (`CG_SESSION_MAX_S`, default 3 h, never past the run deadline; a killed session's usage must be backfilled with `cg import-usage`), and `Monitor`/`ScheduleWakeup`/`CronCreate` are denied, so no session waits inside itself. The Davenport blind run lost four hours to a coordinator doing that.
+- *Session limits:* every session runs under `timeout` (`CG_SESSION_MAX_S`, default 3 h, never past the run deadline; the loop backfills a killed session's usage from its transcript with `cg import-usage` right away, so the token cap sees it; the Graffiti 384b run overshot its 290M cap by 40% before this), and `Monitor`/`ScheduleWakeup`/`CronCreate` are denied, so no session waits inside itself. The Davenport blind run lost four hours to a coordinator doing that.
 - *Launcher:* `swarm.sh` handles the roles `explorer` (gated on a brief), `referee` (gated on `note needs-referee`), `coordinator` (paced by `CG_COORDINATOR_PACE_S`) and `literature`. Its options:
   - `CG_PLAYBOOK_DIR` (local playbooks);
   - `CG_NO_WEB=1` (no web tools for any role; otherwise only `literature` gets the web in discovery);

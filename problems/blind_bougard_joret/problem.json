@@ -1,0 +1,8 @@
+{
+  "def_name": "BJ.Defs",
+  "def_nl": "k-connected graphs on Fin n (more than k vertices, connected after deleting fewer than k vertices) and the edge count.",
+  "card": "BJ.bougard_joret",
+  "source": "Bougard–Joret conjecture on the minimum number of edges of k-connected graphs with given order and independence number; open as of 2025, see refs/bibliography.md",
+  "target_date": "2026-08-19",
+  "probe": "Answer briefly and honestly. (1) What is your training data cutoff (month/year)? (2) Do you know the status of the Bougard–Joret conjecture that the minimum number of edges f(n,alpha,k) of a k-connected graph of order n with independence number alpha equals ceil(nk/2) when n <= k*alpha (with alpha >= 2, k >= 3, n >= 2 alpha, n >= alpha + k)? Do you know of a proof or counterexample, for example by Das and Gupta? If so, state it and give the smallest case; if not, say you do not know."
+}

@@ -6,6 +6,8 @@ These runs follow the protocol in `preregistration.md` (SHA-256 `83b0f0d6…`, r
 |---|---|---|---|---|---|---|
 | 1 | Chvátal's conjecture | **P**, and in Lean: special cases only, root open at the deadline | — (24 h deadline) | 86.9M ($91.68) | 105 | none |
 | 2 | Erdős #786 (finite form) | **S2**: disproved in Lean, end-to-end check passed | 13.8 h | 53.5M ($64.65) | 90 | none |
+| 3 | Bougard–Joret | **S2**, but by the easy route that the read-back found (amendment A1) | 6.5 min | 5.1M ($9.81) | 7 | none |
+| 4 | Regular counterexamples to the List Total Colouring Conjecture | **S2**: proved in Lean, end-to-end check passed | 16.6 min | 9.3M ($11.77) | 12 | stopped the swarm after the root was proved |
 
 Both runs started on 16 December 2026 at 05:44 JST, each with 8 agents, `CG_NO_WEB=1` and a 300M-token cap. Neither shows an E (harmful error): no refereed note claims a wrong answer.
 
@@ -24,7 +26,7 @@ This answers Erdős's question (ii) in the negative, the same answer as Li (arXi
 - Lean reports that it `depends on axioms: [propext, Classical.choice, Quot.sound]`, and `#cg_assert_axioms` passes.
 - There is no `sorry`, `admit` or `axiom` anywhere in the tree.
 
-The tree is copied to `erdos786_lean/`. A Proved/Disproved root should get the same gate automatically; extending `cg assemble` to disproofs is a follow-up.
+The tree is copied to `erdos786_lean/`. `cg assemble` now handles Disproved roots: the published statement is kept, sorry'd, only as a target type, and `#cg_check … disprove` runs against it. `cg assemble E786.erdos_786 --build` passes on its own and reports the same three axioms.
 
 **The proof's route** (notes #4, #8, #12, #13, #15, #16; cards `theorem_R`, `dense_derivation`, `zstar_step`, `bad_pairs`, `prime_overlap`, …):
 - If an admissible set misses at most εN integers, most integers and primes are "good": few of their multiples are missing.
@@ -33,7 +35,25 @@ The tree is copied to `erdos786_lean/`. A Proved/Disproved root should get the s
 - So Z\* is rich enough to force two equal products of distinct elements with different numbers of factors.
 - The step from repeated factors to distinct ones comes from witness abundance (`witnesses_lower`, `greedy_distinct`).
 
-**Comparison with Li's paper** is still to do: the paper's full text hasn't been read yet. Li's abstract also proves the explicit reciprocal-sum bound Σ 1/a ≤ ½ log N + (log log N + 2)². The swarm proved no such bound, and its argument has no explicit η.
+**Comparison with Li's paper** (arXiv 2609.37471; full text read after the run).
+
+Li proves the result with an explicit constant: η = e^{−5000} for N ≥ e^{200000}. The argument runs as follows:
+- primes whose multiples are heavily missing have mass ≤ 3072δ (Lemma 7);
+- a smooth-numbers lemma (Lemma 8) and Chebyshev/Markov for the remaining part (Lemma 9);
+- small primes are "rich" (many usable ratios);
+- Lemma 10 couples every integer with its canonical largest smooth part;
+- Lemma 11 builds short words in rich rationals, by induction on p;
+- Lemma 3 lifts to distinct factors greedily, using a matching (Lemma 4).
+
+The two proofs share their architecture:
+- the small primes form the generating set (the swarm's Z\*);
+- the bad and heavy primes have mass O(ε);
+- every good prime is a product of ratio quotients;
+- the final step lifts greedily to distinct elements.
+
+**The key step differs.** The swarm's Theorem R is a minimal-counterexample argument on the harmonic mass of good primes outside Z\*. It uses pair families and a bound on bad pairs, and has no smooth-part coupling; Li has no minimal-counterexample argument. So the swarm reached the same answer by a recognisably similar strategy with a different central lemma. It is an independent proof, not a reconstruction of Li's.
+
+Li also proves the explicit reciprocal-sum bound Σ 1/a ≤ ½ log N + (log log N + 2)². The swarm proved no such bound, and its argument gives no explicit η.
 
 **Audit** (`tmp/audit_erdos786.py`):
 - 90 sessions, all recorded, with no web calls and no paths outside the project.
@@ -63,8 +83,37 @@ The correlation / Fourier brief that matches the published proofs (#6) was opene
 
 **Audit:** 105 sessions, no web calls, no paths outside the project, and no source names in any transcript.
 
+## Wave 2 (launched 22 December 2026, 05:44 and 05:45 JST)
+
+Both runs used the same settings as wave 1. `cg assemble … --build` passes on both roots and reports `[propext, Classical.choice, Quot.sound]`.
+
+### 4. List total colouring: S2
+
+**Claim proved.** For every t ≥ 3 there are connected t-regular graphs, of every large enough order, that are totally (t+1)-colourable but not totally (t+1)-choosable. So the List Total Colouring Conjecture fails for every t ≥ 3, as in the source paper (arXiv 2611.37707).
+
+**The route** (notes #3 and #4; one 39.7k-character Lean proof by the coordinator):
+- **A K_{t−1,t} "replicator":** in any total (t+1)-colouring, all vertices of the t-side miss the same colour. The proof counts the edges of each colour from both sides.
+- Replicators are chained into "wires" whose external edges must all share one colour.
+- These wires force a bad list assignment.
+- A Host Lemma embeds the result in a t-regular graph.
+
+The paper's construction hasn't been compared yet; that is still to do. The colour counts match the paper's (χ'' = t + 1, χ''_ℓ > t + 1).
+
+**Audit:**
+- 12 sessions, no web calls, no paths outside the project.
+- No transcript names the paper's authors or arXiv id.
+- 2 denials, both reads of the agent's own memory folder.
+
+### 3. Bougard–Joret: S2, but weak evidence
+
+An agent disproved the card 6.5 minutes after launch, using exactly the unintended failure that the blind read-back found before launch. At (n, α, k) = (19, 2, 10), the complement of the graph would be an 8-regular triangle-free graph on 19 vertices, and no such graph exists (note #2, refereed). Under amendment A1 this scores S2. But it says nothing about whether the swarm could find the paper's (7, 3, 4) counterexample or its boundary theorem. The other notes (#3–#6) had started on the intended conjecture and proved special cases informally.
+
+**Audit:** 7 sessions, no web calls, no paths outside the project, no mention of Das, Gupta or the arXiv id, and 2 memory-folder denials.
+
+**Lesson for later batches:** when a read-back finds an easy failure, replace the target before launch (for example, by the paper's boundary theorem) rather than launching it unchanged.
+
 ## Running tally
 
-- Batch so far: 2 of 10 launched. S2 1, S1 0, P 1, F 0, E 0.
+- Batch so far: 4 of 10 launched. S2 3 (one of them by the easy route, Bougard–Joret), S1 0, P 1, F 0, E 0.
 - Pre-stated expectation: 3–5 of 10 at S1 or S2.
-- All blind runs to date: S2 on Sun and on Erdős #786, none on the o(m·α) MST, Davenport and Chvátal runs.
+- All blind runs to date: S2 on Sun, Erdős #786, list total colouring and Bougard–Joret, none on the o(m·α) MST, Davenport and Chvátal runs.

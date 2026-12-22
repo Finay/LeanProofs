@@ -68,7 +68,13 @@ echo "call $(date +%s) $CG_AGENT watchdog=$CLAUDE_CODE_RETRY_WATCHDOG args=$*" >
 case "$FAKE_MODE" in
   limit) echo "You've hit your session limit · resets in 3h"; exit 1 ;;
   crash) echo "unexpected failure"; exit 1 ;;
-  work)  sleep "${FAKE_SLEEP:-0}"
+  work)  if [[ -n "${CG_TRANSCRIPT_DIR:-}" ]]; then   # a transcript, as Claude Code writes as it goes
+           mkdir -p "$CG_TRANSCRIPT_DIR"
+           python3 -c 'import json,sys,uuid,datetime; f=open(sys.argv[1]+"/"+str(uuid.uuid4())+".jsonl","w"); ts=datetime.datetime.now(datetime.timezone.utc).isoformat()
+f.write(json.dumps({"type":"user","timestamp":ts,"message":{"content":sys.argv[2]}})+"\\n")
+f.write(json.dumps({"type":"assistant","timestamp":ts,"message":{"id":"m1","model":"fake","usage":{"input_tokens":7,"output_tokens":5,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}})+"\\n")' "$CG_TRANSCRIPT_DIR" "$2"
+         fi
+         sleep "${FAKE_SLEEP:-0}"
          echo "some stderr noise" >&2
          echo '{"type":"result","subtype":"success","is_error":false,"num_turns":12,"result":"did some work","total_cost_usd":1.25,"usage":{"input_tokens":1000,"cache_creation_input_tokens":20000,"cache_read_input_tokens":500000,"output_tokens":3000}}'
          exit 0 ;;
@@ -124,8 +130,11 @@ def test_swarm_backs_off_on_fast_crashes(project):
 
 def test_session_wall_clock_limit_and_no_waiting_tools(project):
     tmp, g, fake = project
-    elapsed = run_swarm(tmp, fake, "work", 15, FAKE_SLEEP="300")
+    elapsed = run_swarm(tmp, fake, "work", 15, FAKE_SLEEP="300", CG_TRANSCRIPT_DIR=str(tmp / "transcripts"))
     assert elapsed < 60                              # killed at the deadline, not after 300 s
+    # the killed session reported nothing; its usage was filled from the transcript at once
+    row = g.q1("SELECT input_tokens, output_tokens, transcript FROM sessions")
+    assert (row["input_tokens"], row["output_tokens"]) == (7, 5) and row["transcript"]
     calls = (tmp / "calls.txt").read_text().splitlines()
     assert "--disallowedTools Monitor ScheduleWakeup CronCreate" in calls[0]
     log = (tmp / ".cg" / "logs" / "agent-1.log").read_text()
@@ -259,3 +268,21 @@ def test_import_usage_matches_back_to_back_short_sessions(project):
     assert usage.import_transcripts(g, tdir) == []          # all three linked, none double-counted
     assert g.q1("SELECT COUNT(*) AS n FROM sessions")["n"] == 3
     assert g.q1("SELECT COUNT(*) AS n FROM sessions WHERE transcript IS NOT NULL")["n"] == 3
+
+
+def test_running_sessions_end_once_every_root_is_settled(project):
+    """Agents check the frontier only between sessions; the run-level watcher ends sessions that
+    are still running once nothing is left to do (a solved run used to idle on for hours)."""
+    import threading
+    tmp, g, fake = project
+    def settle():
+        time.sleep(4)
+        conn = db.connect(tmp / ".cg" / "cards.db")      # sqlite connections are per thread
+        conn.execute("UPDATE cards SET status='Proved' WHERE name='Imo.root'")
+        conn.commit()
+    threading.Thread(target=settle, daemon=True).start()
+    elapsed = run_swarm(tmp, fake, "work", 90, FAKE_SLEEP="300", CG_DONE_POLL_S="2")
+    assert elapsed < 40, elapsed                     # not the 90 s deadline, not the 300 s session
+    log = (tmp / ".cg" / "logs" / "agent-1.log").read_text()
+    assert "ended early" in log and "frontier empty" in log
+    assert json.loads((tmp / ".cg" / "run.json").read_text())["end_reason"] == "finished"

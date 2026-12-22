@@ -15,6 +15,7 @@ everything the model processed. Cache reads usually dominate.
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -172,7 +173,9 @@ SOLVER_PROMPT_MARK = "agents/SOLVER.md"
 
 
 def transcript_dir(root) -> "Path":
-    """Where Claude Code keeps transcripts of sessions started in `root`."""
+    """Where Claude Code keeps transcripts of sessions started in `root` ($CG_TRANSCRIPT_DIR for tests)."""
+    if os.environ.get("CG_TRANSCRIPT_DIR"):
+        return Path(os.environ["CG_TRANSCRIPT_DIR"])
     return Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(root))
 
 

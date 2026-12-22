@@ -256,7 +256,12 @@ run_agent() {
     # Record tokens (attributed to the problems this session touched) before releasing claims.
     "$CG" --agent "$name" record-session --run "$RUN_ID" --start "$start" --end "$end" --exit "$rc" \
       --output "$out" ${brief_id:+--brief "$brief_id"} >> "$log" 2>&1 || echo "[$(stamp)] could not record session usage" >> "$log"
-    (( rc == 124 || rc == 137 )) && echo "[$(stamp)] session hit the ${max_s}s wall-clock limit (usage not reported; backfill with cg import-usage)" >> "$log"
+    if (( rc == 124 || rc == 137 || rc == 143 )); then
+      # A killed session reports no usage; fill it from its transcript now, so the token cap sees it.
+      if (( rc == 143 )); then echo "[$(stamp)] session ended early (run finished); backfilling its usage from the transcript" >> "$log"
+      else echo "[$(stamp)] session hit the ${max_s}s wall-clock limit; backfilling its usage from the transcript" >> "$log"; fi
+      "$CG" import-usage >> "$log" 2>&1 || echo "[$(stamp)] import-usage failed; run cg import-usage by hand" >> "$log"
+    fi
     echo "[$(stamp)] session end (exit $rc, $(printf '%.0f' "$(echo "$end - $start" | bc)")s)" >> "$log"
     esc_note=""
     if [[ -n "$esc_id" ]]; then
@@ -267,6 +272,8 @@ run_agent() {
     # The escalation model hit its own limit: the request is requeued and this agent
     # just carries on with the default model, without pausing.
     if [[ "$esc_note" == *"model-limit"* ]]; then sleep 5; continue; fi
+    # Ended on purpose by the run watcher (every root settled): no back-off; the loop top exits.
+    (( rc == 143 )) && continue
     decision=$(PYTHONPATH="$ROOT" python3 -m cardgraph.limits "$out" "$rc" \
                "$(printf '%.0f' "$(echo "$end - $start" | bc)")" "$backoff" 2>>"$log" || echo "300 300 limits helper failed")
     wait=${decision%% *}; reason=${decision#* }; backoff=${reason%% *}; reason=${reason#* }
@@ -300,6 +307,23 @@ for i in $(seq 1 "$N"); do
   sleep 2
 done
 echo "started $N agents for run $RUN_ID (pids in $PIDS); deadline $(date -d "@$DEADLINE" -Is), token cap $TOKEN_CAP"
-wait
+# Agents check the frontier only between sessions, so once every root is settled, sessions that
+# are still running (explorers on a brief can run for hours) are ended here; the loops then exit.
+(
+  mapfile -t agents < "$PIDS"
+  while :; do
+    sleep "${CG_DONE_POLL_S:-60}"
+    alive=0; for pid in "${agents[@]}"; do [[ -d "/proc/$pid" ]] && alive=1; done
+    (( alive )) || exit 0
+    if "$CG" frontier --claimed --flagged --limit 1 2>/dev/null | grep -q "frontier is empty"; then
+      echo "[$(stamp)] nothing left to do; ending running sessions" >> "$PROJECT/.cg/swarm.out"
+      for pid in "${agents[@]}"; do pkill -TERM -P "$pid" 2>/dev/null || true; done
+    fi
+  done
+) >/dev/null 2>&1 &
+watcher=$!
+mapfile -t agent_pids < "$PIDS"
+wait "${agent_pids[@]}"
+pkill -P "$watcher" 2>/dev/null || true; kill "$watcher" 2>/dev/null || true; wait "$watcher" 2>/dev/null || true
 finish
 echo "run $RUN_ID ended"

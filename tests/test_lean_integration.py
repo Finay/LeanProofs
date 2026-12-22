@@ -119,3 +119,31 @@ def test_gates_on_real_lean(env):
     v = sub(g, mirror, "Gate.parent", "import Theorems.Thm_Gate_copy\n\n"
             "theorem solution (l : List Nat) : (l ++ []).reverse.reverse = l := Gate.copy l\n")
     assert v.status == "FAILED" and "restates" in v.message, v.message
+
+
+def test_assembled_disproof(env, tmp_path):
+    """A Disproved root assembles from its disproof and the proved cards it imports. The gate
+    checks the disproof negates the published statement and uses only the standard axioms."""
+    cfg, g, mirror = env
+    pub(g, mirror, "Demo.succ_ne", "theorem Demo.succ_ne (n : Nat) : n + 1 ≠ n := by sorry")
+    pub(g, mirror, "Demo.false_all", "theorem Demo.false_all : ∀ n : Nat, n + 1 = n := by sorry")
+    assert sub(g, mirror, "Demo.succ_ne", "theorem solution (n : Nat) : n + 1 ≠ n := by omega").status == "ACCEPTED"
+    v = sub(g, mirror, "Demo.false_all",
+            "import Theorems.Thm_Demo_succ_ne\n\n"
+            "theorem solution : ¬ (∀ n : Nat, n + 1 = n) := fun h => Demo.succ_ne 0 (h 0)", kind="disprove")
+    assert v.status == "ACCEPTED", v.message
+    out = tmp_path / "assembled_disproof"
+    m = assemble(g, cfg, "Demo.false_all", out)
+    assert set(m["cards"]) == {"Demo.false_all", "Demo.succ_ne"} and m["disproof"]
+    assert not (out / "Theorems" / "Thm_Demo_false_all.lean").exists()
+    assert build_assembled(cfg, out, log=print)
+
+    # an extra axiom in the disproof fails the gate
+    s = out / "Solutions" / "S_Demo_false_all.lean"
+    good = s.read_text()
+    s.write_text(good.replace("theorem CGSol", "axiom cheat : False\ntheorem CGSol")
+                 .replace("fun h => Demo.succ_ne 0 (h 0)", "cheat.elim"))
+    assert not build_assembled(cfg, out, log=print)
+    # so does a disproof of a different statement
+    s.write_text(good.replace("n + 1 = n", "n + 2 = n").replace("Demo.succ_ne 0 (h 0)", "by have := h 0; omega"))
+    assert not build_assembled(cfg, out, log=print)

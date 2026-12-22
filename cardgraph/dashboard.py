@@ -1,16 +1,22 @@
 """Read-only live dashboard: `cg dashboard` serves the proof trees on a port.
 
+One server can show several projects (runs): the current one, any given with
+`--project DIR`, and every project directly under a `--scan DIR` (re-read on each
+request, so a new run shows up without a restart). Every endpoint takes
+`?project=ID` (the directory name); without it the first project is used.
+
 GET /                 the page (dashboard.html)
-GET /api/state        roots with their trees, agents, recent feed, stats
+GET /api/state        roots with their trees, agents, recent feed, stats, plus a summary of every project
 GET /api/card?name=X  full detail for one card
 GET /api/note?id=N    one discovery note with its referee reports, links and experiments
 
-Opens the database read-only per request, so it never blocks or alters the
+Opens each database read-only per request, so it never blocks or alters a
 swarm. Agent state is derived from the swarm's log files and claims.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -107,9 +113,10 @@ def _agents(cfg: Config, conn, now: float) -> list[dict]:
     if pidfile.exists():
         pids = [int(x) for x in pidfile.read_text().split() if x.strip().isdigit()]
     alive = {p for p in pids if Path(f"/proc/{p}").exists()}
-    roles = []
+    roles, ended = [], False
     try:
-        roles = json.loads((cfg.state / "run.json").read_text()).get("roles") or []
+        run = json.loads((cfg.state / "run.json").read_text())
+        roles, ended = run.get("roles") or [], bool(run.get("ended"))
     except (OSError, ValueError):
         pass
     out = []
@@ -139,8 +146,8 @@ def _agents(cfg: Config, conn, now: float) -> list[dict]:
                 state, since, detail = "done", ts, "frontier empty"
         if state == "paused" and since and since < now:
             state = "waiting"
-        if pids and i < len(pids) and pids[i] not in alive and state != "done":
-            state = "stopped"
+        if state != "done" and ((pids and i < len(pids) and pids[i] not in alive) or (ended and not alive)):
+            state = "stopped"   # the run is over: its last log line no longer describes the agent
         claims = [r["name"] for r in conn.execute(
             "SELECT c.name FROM claims cl JOIN cards c ON c.id=cl.card_id WHERE cl.agent=? AND"
             " cl.expires_at>?", (name, now))]
@@ -298,7 +305,82 @@ def card_detail(cfg: Config, name: str) -> dict | None:
         conn.close()
 
 
-def make_handler(cfg: Config):
+class Projects:
+    """The projects one dashboard serves: explicit directories plus every project under the scan dirs."""
+
+    def __init__(self, dirs: list[Path], scans: list[Path]):
+        self.dirs = [Path(d).expanduser().resolve() for d in dirs]
+        self.scans = [Path(d).expanduser().resolve() for d in scans]
+
+    def all(self) -> dict[str, Config]:
+        found: list[Path] = []
+        for d in self.dirs:
+            if (d / "cg.json").exists() and d not in found:
+                found.append(d)
+        for sc in self.scans:
+            try:
+                kids = sorted(sc.iterdir())
+            except OSError:
+                kids = []
+            for d in kids:
+                if d.is_dir() and (d / "cg.json").exists() and d.resolve() not in found:
+                    found.append(d.resolve())
+        out: dict[str, Config] = {}
+        for d in found:
+            pid, i = d.name, 2
+            while pid in out:
+                pid, i = f"{d.name}-{i}", i + 1
+            try:
+                out[pid] = load_config(d)
+            except (OSError, ValueError, TypeError):
+                continue
+        return out
+
+
+def load_config(d: Path) -> Config:
+    """Config for the project at `d`, ignoring CG_ROOT and any keys this version does not know."""
+    data = json.loads((d / "cg.json").read_text())
+    known = {f.name for f in dataclasses.fields(Config)}
+    return Config(root=d.resolve(), **{k: v for k, v in data.items() if k in known and k != "root"})
+
+
+def project_summary(pid: str, cfg: Config, now: float) -> dict:
+    """What the run switcher shows: run window, whether agents are alive, and the roots' statuses."""
+    run = None
+    try:
+        run = json.loads((cfg.state / "run.json").read_text())
+    except (OSError, ValueError):
+        pass
+    alive = 0
+    try:
+        pids = [int(x) for x in (cfg.state / "swarm.pids").read_text().split() if x.strip().isdigit()]
+        alive = sum(Path(f"/proc/{p}").exists() for p in pids)
+    except OSError:
+        pass
+    roots, error = [], None
+    try:
+        conn = _ro(cfg)
+        try:
+            roots = [dict(r) for r in conn.execute(
+                "SELECT name, status FROM cards WHERE is_root=1 AND deprecated_at IS NULL ORDER BY id")]
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        error = str(e)
+    live = bool(alive) and not (run or {}).get("ended")
+    keep = ("run", "started", "deadline", "ended", "end_reason", "agents")
+    return {"id": pid, "live": live, "alive": alive, "roots": roots, "error": error,
+            "run": {k: run.get(k) for k in keep} if run else None}
+
+
+def summaries(projects: dict[str, Config], now: float) -> list[dict]:
+    out = [project_summary(pid, cfg, now) for pid, cfg in projects.items()]
+    # live runs first, then the most recently started
+    out.sort(key=lambda p: (not p["live"], -((p["run"] or {}).get("started") or 0), p["id"]))
+    return out
+
+
+def make_handler(projects: Projects):
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code: int, body: bytes, ctype: str):
             self.send_response(code)
@@ -313,8 +395,27 @@ def make_handler(cfg: Config):
             try:
                 if url.path in ("/", "/index.html"):
                     self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
-                elif url.path == "/api/state":
-                    self._send(200, json.dumps(state(cfg)).encode(), "application/json")
+                    return
+                if not url.path.startswith("/api/"):
+                    self._send(404, b"not found", "text/plain")
+                    return
+                all_ = projects.all()
+                if not all_:
+                    self._send(404, b'{"error":"no projects found"}', "application/json")
+                    return
+                want = parse_qs(url.query).get("project", [""])[0]
+                if want and want not in all_:
+                    self._send(404, b'{"error":"no such project"}', "application/json")
+                    return
+                now = time.time()
+                order = summaries(all_, now) if url.path == "/api/state" else None
+                pid = want or (order[0]["id"] if order else next(iter(all_)))
+                cfg = all_[pid]
+                if url.path == "/api/state":
+                    d = state(cfg)
+                    d["project"] = pid
+                    d["projects"] = order
+                    self._send(200, json.dumps(d).encode(), "application/json")
                 elif url.path == "/api/card":
                     name = parse_qs(url.query).get("name", [""])[0]
                     d = card_detail(cfg, name)
@@ -343,7 +444,9 @@ def make_handler(cfg: Config):
     return Handler
 
 
-def serve(cfg: Config, host: str, port: int):
-    srv = ThreadingHTTPServer((host, port), make_handler(cfg))
-    print(f"dashboard on http://{host}:{port}  (read-only; Ctrl-C to stop)", flush=True)
+def serve(projects: Projects, host: str, port: int):
+    srv = ThreadingHTTPServer((host, port), make_handler(projects))
+    n = len(projects.all())
+    print(f"dashboard on http://{host}:{port}  ({n} project{'s' if n != 1 else ''}; read-only; Ctrl-C to stop)",
+          flush=True)
     srv.serve_forever()

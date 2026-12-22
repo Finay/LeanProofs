@@ -1,0 +1,5 @@
+**Decide the Bougard–Joret conjecture.** Let $f(n,\alpha,k)$ be the least number of edges of a $k$-connected graph on $n$ vertices with independence number $\alpha$. Every $k$-connected graph has minimum degree at least $k$, so $f(n,\alpha,k) \ge \lceil nk/2 \rceil$. Bougard and Joret conjectured that this trivial bound is attained, $f(n,\alpha,k) = \lceil nk/2\rceil$, whenever $\alpha \ge 2$, $k \ge 3$, $n \ge 2\alpha$, $n \ge \alpha + k$ and $n \le k\alpha$.
+
+The card states exactly this: for all such $(n,\alpha,k)$ some graph on `Fin n` is $k$-connected (`BJ.KConnected`), has `indepNum` $= \alpha$, and has at most $\lceil nk/2 \rceil = \lfloor (nk+1)/2\rfloor$ edges (`BJ.edgeCount`).
+
+**Either outcome settles it:** prove the card, or disprove it with a Lean proof of its negation (`./cg verify BJ.bougard_joret FILE --disprove`). The statement's parameters are $n$, $\alpha$ and $k$, with the boundary cases $n = 2\alpha$, $n = \alpha + k$ and $n = k\alpha$, and the parity of $nk$. **Status as of 2025: open** (see refs/bibliography.md).

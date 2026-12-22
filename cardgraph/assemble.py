@@ -6,6 +6,11 @@ tree as one lake project in which every statement is closed by its chosen
 proof, then a full `lake build` of FinalCheck.lean fails unless the root rests
 on exactly propext, Classical.choice and Quot.sound.
 
+A Disproved root is assembled the same way from its accepted disproof and the
+proved cards that disproof imports. FinalCheck then checks that the disproof's
+type is the negation of the published statement (kept, sorry'd, in
+Targets/Tgt_<slug>.lean for that comparison only) and asserts the disproof's axioms.
+
 Layout produced (mirrors anthropics/fermats-last-theorem):
     Definitions/Def_<slug>.lean
     Theorems/Thm_<slug>.lean   statement := by cg_exact_reverting @_root_.CGSol.S_<slug>.solution
@@ -26,14 +31,34 @@ from .graph import Graph, GraphError
 from .lean_project import UTIL_SRC, Config, LakeRunner, lakefile
 
 
+def disproof_entry(g: Graph, root) -> dict:
+    """The accepted disproof of a Disproved card, in the shape of a sketch: the submission plus
+    the (Proved) cards it imports as children."""
+    sub = g.q1("SELECT * FROM submissions WHERE card_id=? AND kind='disprove' AND status='ACCEPTED'"
+               " ORDER BY id LIMIT 1", root["id"])
+    if sub is None:
+        raise GraphError(f"{root['name']} is Disproved but has no accepted disproof")
+    children = []
+    for mod in text.parse_header(sub["source"]).imports:
+        if mod.startswith("Theorems.Thm_"):
+            child = g.card_by_slug(mod[len("Theorems.Thm_"):])
+            if child is None or child["status"] != "Proved":
+                raise GraphError(f"the disproof of {root['name']} imports {mod}, which is not a Proved card")
+            children.append(child)
+    return {"submission": sub, "children": children}
+
+
 def choose_proofs(g: Graph, root_name: str) -> dict[int, dict]:
     """For every card in the root's proof closure pick one accepted proof whose
-    children are all Proved (fewest children, then earliest)."""
+    children are all Proved (fewest children, then earliest). A Disproved root
+    contributes its accepted disproof, whose imported cards are its children."""
     root = g.card(root_name)
-    if root["status"] != "Proved":
-        raise GraphError(f"{root['name']} is {root['status']}, not Proved")
+    if root["status"] not in ("Proved", "Disproved"):
+        raise GraphError(f"{root['name']} is {root['status']}, not Proved or Disproved")
     chosen: dict[int, dict] = {}
-    stack = [root["id"]]
+    if root["status"] == "Disproved":
+        chosen[root["id"]] = disproof_entry(g, root)
+    stack = [k["id"] for k in chosen[root["id"]]["children"]] if chosen else [root["id"]]
     while stack:
         cid = stack.pop()
         if cid in chosen:
@@ -100,8 +125,12 @@ def assemble(g: Graph, cfg: Config, root_name: str, out: Path, wrap: set[str] = 
     for d in ("CG", "Definitions", "Theorems", "Solutions"):
         (out / d).mkdir(parents=True)
     (out / "lean-toolchain").write_text(cfg.toolchain + "\n")
-    lf = lakefile(cfg).replace("package cgmirror", "package cgassembled") + \
-        "\n@[default_target]\nlean_lib FinalCheck where\n"
+    disproved = root["status"] == "Disproved"
+    lf = lakefile(cfg).replace("package cgmirror", "package cgassembled")
+    if disproved:   # the root's statement, sorry'd, used only as the type the disproof must negate
+        lf += "lean_lib Targets where\n  globs := #[.submodules `Targets]\n"
+        (out / "Targets").mkdir()
+    lf += "\n@[default_target]\nlean_lib FinalCheck where\n"
     (out / "lakefile.lean").write_text(lf)
     (out / "CG" / "Util.lean").write_text(UTIL_SRC.read_text())
 
@@ -115,8 +144,9 @@ def assemble(g: Graph, cfg: Config, root_name: str, out: Path, wrap: set[str] = 
         slug = card["slug"]
         sub = sk["submission"]
         patches = patches or {}
-        (out / "Theorems" / f"Thm_{slug}.lean").write_text(
-            _patch(thm_module(card, ["CG.Util", f"Solutions.S_{slug}"]), patches.get(f"Theorems.Thm_{slug}")))
+        if not (disproved and cid == root["id"]):   # a disproved root has no theorem to close
+            (out / "Theorems" / f"Thm_{slug}.lean").write_text(
+                _patch(thm_module(card, ["CG.Util", f"Solutions.S_{slug}"]), patches.get(f"Theorems.Thm_{slug}")))
         (out / "Solutions" / f"S_{slug}.lean").write_text(
             _patch(solution_module(sub["source"], slug, wrap=slug in wrap), patches.get(f"Solutions.S_{slug}")))
         manifest["cards"][card["name"]] = {
@@ -124,9 +154,23 @@ def assemble(g: Graph, cfg: Config, root_name: str, out: Path, wrap: set[str] = 
             "children": [k["name"] for k in sk["children"]]}
 
     rn = root["name"]
-    (out / "FinalCheck.lean").write_text(
-        f"import CG.Util\nimport Theorems.Thm_{root['slug']}\n\n"
-        f"#print axioms {rn}\n#cg_assert_axioms {rn}\n")
+    if disproved:
+        rs = root["slug"]
+        (out / "Targets" / f"Tgt_{rs}.lean").write_text(
+            "-- The disproved statement, exactly as published. It is sorry'd and used only as the type\n"
+            "-- that FinalCheck requires the disproof to negate; nothing imports it but FinalCheck.\n"
+            + text.insert_imports(root["preamble"].rstrip() + "\n\n" + root["statement"].rstrip() + "\n", []))
+        sol = f"CGSol.S_{rs}.solution"
+        manifest["disproof"] = chosen[root["id"]]["submission"]["id"]
+        (out / "FinalCheck.lean").write_text(
+            f"import CG.Util\nimport Targets.Tgt_{rs}\nimport Solutions.S_{rs}\n\n"
+            f"-- the disproof's type is exactly the negation of the published statement of {rn}\n"
+            f"#cg_check {sol} {rn} disprove\n"
+            f"#print axioms {sol}\n#cg_assert_axioms {sol}\n")
+    else:
+        (out / "FinalCheck.lean").write_text(
+            f"import CG.Util\nimport Theorems.Thm_{root['slug']}\n\n"
+            f"#print axioms {rn}\n#cg_assert_axioms {rn}\n")
     (out / "MANIFEST.json").write_text(json.dumps(manifest, indent=2) + "\n")
     (out / "PROOF-TREE.md").write_text(proof_tree_md(g, root, chosen))
     return manifest

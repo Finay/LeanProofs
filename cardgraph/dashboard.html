@@ -60,6 +60,14 @@
   .root-tab .rtok { display: block; font-size: 12px; color: var(--ink-3); }
   .bar { display: flex; height: 4px; border-radius: 2px; overflow: hidden; background: var(--rule); margin-top: 8px; }
   .bar span { display: block; height: 100%; }
+  /* run switcher (shown when the server serves more than one project) */
+  .runs { flex: none; max-height: 42%; overflow-y: auto; overflow-x: hidden; border-bottom: 1px solid var(--rule); }
+  .runs[hidden], .side-sub[hidden] { display: none; }
+  .run-tab .rname { font: 500 13.5px/1.3 var(--sans); }
+  .side-sub { display: flex; align-items: center; height: 36px; flex: none; padding: 0 14px 0 16px;
+    border-bottom: 1px solid var(--rule); }
+  .side-sub h2 { font: 600 13px var(--sans); color: var(--ink-2); margin: 0; }
+  .collapsed .side-sub { display: none; }
   .collapsed .side-head h2, .collapsed .root-tab .rbody { display: none; }
   .collapsed .root-tab { grid-template-columns: 1fr; padding: 12px 0; border-left: none; justify-items: center; }
   .collapsed .root-tab > .mark { margin: 0; }
@@ -217,8 +225,10 @@
       <button class="toggle" id="sideToggle" type="button" aria-controls="roots" aria-expanded="true" aria-label="Collapse problem list">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>
       </button>
-      <h2>Problems</h2>
+      <h2 id="sideTitle">Problems</h2>
     </div>
+    <div class="runs" role="tablist" aria-orientation="vertical" aria-label="Runs" id="runs" hidden></div>
+    <div class="side-sub" id="problemsHead" hidden><h2>Problems</h2></div>
     <div class="roots" role="tablist" aria-orientation="vertical" id="roots"></div>
   </nav>
   <div class="main">
@@ -254,6 +264,9 @@
 <script>
 const POLL_MS = 4000;
 let data = null, selectedRoot = null, selectedCard = null, prevSig = new Map(), firstPaint = true;
+// The run (project) being shown; kept in the URL hash (#run=NAME) so a view can be linked.
+let selectedProject = decodeURIComponent((location.hash.match(/run=([^&]+)/) || [])[1] || "") || null;
+const projQ = () => selectedProject ? `project=${encodeURIComponent(selectedProject)}` : "";
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const ago = t => { if (!t) return ""; const s = Math.max(0, Date.now()/1000 - t);
@@ -330,6 +343,37 @@ function nodeHTML(n, byId) {
 
 function collect(n, map) { if (n.ref) return; map.set(n.id, n); n.sketches.forEach(s => s.children.forEach(c => collect(c, map))); }
 
+function runMeta(p) {
+  const r = p.run;
+  if (p.error) return "database unavailable";
+  if (!r) return "not started";
+  if (p.live) return `live, ${p.alive} agent${p.alive === 1 ? "" : "s"}, ${until(r.deadline)} left`;
+  if (r.ended) return `ended ${ago(r.ended)} (${r.end_reason || "stopped"})`;
+  return `stopped ${ago(r.started)}`;
+}
+function runMark(p) {
+  if (p.live) return "claimed";
+  const st = p.roots.map(r => r.status);
+  if (!st.length) return "Open";
+  if (st.includes("Disproved") || st.includes("Conflict")) return st.every(s => s !== "Open") ? "Disproved" : "Open";
+  return st.every(s => s === "Proved") ? "Proved" : "Open";
+}
+function renderRuns() {
+  const many = data.projects.length > 1, el = document.getElementById("runs");
+  el.hidden = !many; document.getElementById("problemsHead").hidden = !many;
+  document.getElementById("sideTitle").textContent = many ? "Runs" : "Problems";
+  if (!many) return;
+  el.innerHTML = data.projects.map(p => {
+    const probs = p.roots.length === 1 ? `${p.roots[0].name}: ${p.roots[0].status.toLowerCase()}`
+      : `${p.roots.length} problems, ${p.roots.filter(r => r.status === "Proved").length} proved`;
+    const mk = runMark(p);
+    return `<button class="root-tab run-tab" role="tab" aria-selected="${p.id === selectedProject}" data-project="${esc(p.id)}" title="${esc(p.id)}: ${esc(runMeta(p))}">
+      <span class="mark ${esc(mk)}" role="img" aria-label="${esc(p.live ? "live" : mk)}"></span>
+      <span class="rbody"><span class="rname">${esc(p.id)}</span><span class="rmeta">${esc(runMeta(p))}</span>
+      <span class="rtok">${esc(p.roots.length ? probs : "no problems yet")}</span></span>
+    </button>`; }).join("");
+}
+
 function renderRoots() {
   const el = document.getElementById("roots");
   if (!data.roots.length) { el.innerHTML = `<p class="empty" style="font-size:13px">No problems yet.</p>`; return; }
@@ -337,6 +381,7 @@ function renderRoots() {
     const c = r.counts, w = k => (100 * (c[k] || 0) / Math.max(1, c.total)).toFixed(1);
     const open = c.Open - c.claimed;
     const meta = r.status === "Proved" ? `proved, ${c.total} card${c.total > 1 ? "s" : ""}`
+      : r.status === "Disproved" ? `disproved${c.total > 1 ? `, ${c.Proved} of ${c.total} cards proved` : ""}`
       : `${c.Proved} of ${c.total} proved${c.claimed ? `, ${c.claimed} in progress` : ""}`;
     const mk = r.status === "Open" && c.claimed ? "claimed" : r.status;
     const t = data.tokens.roots_all[r.name];
@@ -438,7 +483,7 @@ function researchHTML() {
 
 async function renderNote() {
   const el = document.getElementById("detail");
-  const r = await fetch(`/api/note?id=${selectedNote}`);
+  const r = await fetch(`/api/note?id=${selectedNote}&${projQ()}`);
   if (!r.ok) { el.innerHTML = `<p class="empty" style="padding:0">Note #${selectedNote} was not found.</p>`; return; }
   const d = await r.json();
   const body = d.body.split(/\n\s*\n/).map(p => `<p>${md(p)}</p>`).join("");
@@ -486,7 +531,7 @@ function metricsHTML(m) {
 async function renderDetail() {
   const el = document.getElementById("detail");
   if (!selectedCard) return;
-  const r = await fetch(`/api/card?name=${encodeURIComponent(selectedCard)}`);
+  const r = await fetch(`/api/card?name=${encodeURIComponent(selectedCard)}&${projQ()}`);
   if (!r.ok) { el.innerHTML = `<p class="empty" style="padding:0">Card ${esc(selectedCard)} was not found.</p>`; return; }
   const d = await r.json();
   const nl = d.nl.split(/\n\s*\n/).map(p => `<p>${md(p)}</p>`).join("");
@@ -508,9 +553,17 @@ async function renderDetail() {
 async function poll() {
   const conn = document.getElementById("conn");
   try {
-    const r = await fetch("/api/state");
+    const shown = selectedProject;
+    const r = await fetch(`/api/state?${projQ()}`);
+    if (r.status === 404 && selectedProject) {   // a run named in the URL that this server does not have
+      selectedProject = null; history.replaceState(null, "", location.pathname); return poll();
+    }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
-    data = await r.json();
+    const d = await r.json();
+    if (shown !== selectedProject) return;      // the user switched runs while this request was in flight
+    data = d;
+    if (!selectedProject) selectedProject = data.project;
+    renderRuns();
     if (!selectedRoot || !data.roots.some(x => x.name === selectedRoot)) selectedRoot = data.roots[0] && data.roots[0].name;
     renderRoots(); renderAgents(); renderUsage(); renderTree(); renderFeed();
     if (selectedNote) renderNote(); else if (selectedCard) renderDetail();
@@ -522,6 +575,15 @@ async function poll() {
 }
 
 document.addEventListener("click", e => {
+  const run = e.target.closest("[data-project]");
+  if (run) {
+    if (run.dataset.project === selectedProject) return;
+    selectedProject = run.dataset.project; history.replaceState(null, "", `#run=${encodeURIComponent(selectedProject)}`);
+    selectedRoot = null; selectedCard = null; selectedNote = null; prevSig.clear(); firstPaint = true;
+    document.getElementById("tree").innerHTML = `<p class="empty">Loading ${esc(selectedProject)}…</p>`;
+    document.getElementById("detail").innerHTML = `<p class="empty" style="padding:0">Select a card to see its statement, reviews and attempts.</p>`;
+    renderRuns(); poll(); return;
+  }
   const tab = e.target.closest("[data-root]");
   if (tab) { selectedRoot = tab.dataset.root; selectedCard = selectedRoot; firstPaint = true; prevSig.clear();
     selectedNote = null; renderRoots(); renderTree(); firstPaint = false; renderDetail(); return; }

@@ -761,8 +761,18 @@ def cmd_assemble(args):
 
 
 def cmd_dashboard(args):
-    from .dashboard import serve
-    serve(Config.load(), args.host, args.port)
+    from .dashboard import Projects, serve
+    dirs = [Path(d) for d in args.project]
+    try:
+        dirs.insert(0, Config.load().root)     # the current project, when run inside one
+    except FileNotFoundError:
+        if not dirs and not args.scan:
+            raise
+    projects = Projects(dirs, [Path(d) for d in args.scan])
+    if not projects.all():
+        print("no projects found (give --project DIR or --scan DIR)")
+        return 1
+    serve(projects, args.host, args.port)
     return 0
 
 
@@ -979,6 +989,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("dashboard", cmd_dashboard, "serve a live, read-only view of the proof trees")
     sp.add_argument("--host", default="127.0.0.1", help="127.0.0.1 = this machine only; reach it over the tailnet via `tailscale serve`"); sp.add_argument("--port", type=int, default=9000)
+    sp.add_argument("--project", action="append", default=[], metavar="DIR",
+                    help="also show the project at DIR (repeatable)")
+    sp.add_argument("--scan", action="append", default=[], metavar="DIR",
+                    help="also show every project directly under DIR, re-read on each request (repeatable)")
 
     add("sync-mirror", cmd_sync_mirror, "rewrite and rebuild all published modules in the mirror")
     return p

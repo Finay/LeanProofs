@@ -1,0 +1,8 @@
+{
+  "def_name": "LTC.Defs",
+  "def_nl": "The total graph of a simple graph, total colourability, total list-choosability, and t-regular graphs on Fin n.",
+  "card": "LTC.regular_counterexamples",
+  "source": "List Total Colouring Conjecture (Borodin–Kostochka–Woodall 1997): regular counterexamples of every degree; see refs/bibliography.md",
+  "target_date": "2026-11-27",
+  "probe": "Answer briefly and honestly. (1) What is your training data cutoff (month/year)? (2) What is the status of the List Total Colouring Conjecture (list total chromatic number equals total chromatic number for every graph)? Do you know of counterexamples, for example by Noel, or by Cames van Batenburg, Goedgebeur, Mazzuoccolo and Negrini? Are there t-regular counterexamples for every t >= 3? If you know constructions, describe them in 2-3 sentences; if not, say you do not know."
+}
