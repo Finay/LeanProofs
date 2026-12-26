@@ -9,7 +9,11 @@ These runs follow the protocol in `preregistration.md` (SHA-256 `83b0f0d6…`, r
 | 3 | Bougard–Joret | **S2**, but by the easy route that the read-back found (amendment A1) | 6.5 min | 5.1M ($9.81) | 7 | none |
 | 4 | Regular counterexamples to the List Total Colouring Conjecture | **S2**: proved in Lean, end-to-end check passed | 16.6 min | 9.3M ($11.77) | 12 | stopped the swarm after the root was proved |
 | 5 | Fixed-perimeter parity bias (rd_o(n) > rd_e(n), n ≥ 9) | **S2**: proved in Lean, end-to-end check passed | 15.4 min | — | 19 | none |
+| 6 | Marcus–Minc permanent inequality | **S2**: proved in Lean, end-to-end check passed (one file namespace-wrapped) | 9.2 h to the root (14.1 h to every card) | 84.4M ($49) | 83 | none |
 | 7 | Tang's q-congruence mod [m]Φ_m(q)² | **S2**: *disproved* in Lean (the source claims a proof; see A2), end-to-end check passed | 8.9 h (2.6 h of it waiting at the plan cap) | 41.5M ($28) | 76 | none |
+| 8 | Feige's conjecture (constant 1/e) | **P**: root open; n = 2, n = 3 and an explicit constant 1/40 proved in Lean | — (24 h deadline; 2.7 h with sessions running) | 431.5M ($56) | 209 | none |
+| 9 | Laplacian S_{n,n} conjecture | **P**: root open; no S_{n,n} graph for n ≥ 45,000, n ≡ 2, 3 (mod 4) and n prime, all proved in Lean | — (24 h; 2.7 h active) | 299.3M ($49) | 171 | none |
+| 10 | Schmeisser's conjecture | **P**: root open; the golden-ratio constant (all degrees) and the hull of the zeros on the unit circle, proved in Lean | — (24 h; 2.7 h active) | 302.8M ($49) | 139 | none |
 
 Both runs started on 16 December 2026 at 05:44 JST, each with 8 agents, `CG_NO_WEB=1` and a 300M-token cap. Neither shows an E (harmful error): no refereed note claims a wrong answer.
 
@@ -124,6 +128,30 @@ A single 26.6k-character Lean proof by agent-3, accepted 15.4 minutes after laun
 - 19 sessions, no web calls, no paths outside the project.
 - The only source-related names in the transcripts are coauthors listed in the neutral bibliography. Mahanta appears only as a coauthor of the 2022 paper, and Swisher only as a coauthor of the 2024 paper.
 
+### 6. Marcus–Minc: S2, with a caveat about the references
+
+The root `MM.marcus_minc` was proved 9.2 hours after launch. Its children were all proved by 14.1 hours. The tree has 12 proved cards, including:
+- `per_capacity_descent`;
+- `per_tau_le`;
+- `per_cauchy_binet`;
+- `mixed_per_stable`;
+- `marcus_minc_three`, the case n = 3 by a Schur-type certificate (note #2).
+
+`cg assemble --build` passes with `[propext, Classical.choice, Quot.sound]`. The assembler wrapped `MM_mixed_per_stable` in a namespace, because its helper `MML.RP` clashed with `per_capacity_descent`'s.
+
+**The route** (note #3) is per τ(A) ≤ m_n·exp(s/2n) ≤ per A for n ≥ 4. The lower bound comes from the first step of Gurvits's capacity induction, the upper bound from a permanental Cauchy–Binet / SVD estimate. Lavi (arXiv 2609.29262) uses the same pair:
+- a Gurvits capacity lower bound;
+- a Frobenius-norm upper bound on per τ(A).
+
+**Caveat.** The neutral bibliography listed "Gurvits's capacity method for real stable polynomials and its coefficient lower bounds" among the known tools as of 2025. That hint is pre-2025 knowledge, but it points at the source's key tool. Weigh the result accordingly.
+
+**What the swarm added beyond the source** (refereed, informal):
+- the exact Hessian of per at J/n (note #7);
+- an elementary proof for n ≥ 10 without SVD (note #15);
+- a conjectured sharp constant for n ≥ 7 (note #9).
+
+**Audit:** 65 agent sessions, no web calls, no paths outside the project, and no mention of Lavi or the arXiv id.
+
 ### 7. Tang's q-congruence: S2, the source's theorem is false
 
 **The answer.** Karmakar–Jana (arXiv 2610.15050, Theorem 1.5) claim that Tang's conjecture holds for every m ≡ 1 (mod 4). The operator's pre-launch check found it false at m = 21 (amendment A2). Working blind, the swarm reached the same answer:
@@ -141,8 +169,67 @@ A single 26.6k-character Lean proof by agent-3, accepted 15.4 minutes after laun
 
 **Audit:** 76 sessions, no web calls, no paths outside the project, and no mention of Karmakar, Jana or the arXiv id.
 
+### 8. Feige: P
+
+**Proved in Lean** (10 of 11 cards):
+- an exact reduction to two-point laws (`two_point_reduction`);
+- the conjecture for n = 2 and n = 3 (`feige_n2`, `feige_n3`), for general laws;
+- an explicit constant 1/40 for all n (`feige_const`). This is weaker than the known 0.1798, but machine-checked;
+- the i.i.d. two-point case;
+- the "one-hit" and "two-hit" regimes of zero-or-big variables, with the sharp bound (n/(n+1))ⁿ.
+
+**Refereed but not in Lean:**
+- exact search: over two-point families the minimum equals (n/(n+1))ⁿ for n ≤ 14, uniquely at {0, n+1}ⁿ;
+- several proved barriers to moment and truncation methods (notes #20, #21, #31).
+
+**Comparison with the source.** The source (Nie–Wei) uses a completely different route, Vlassis–Thomas mergers with a Dirichlet average. Nothing like it appears in the run.
+
+**Audit:**
+- 81 agent sessions, no web calls, no paths outside the project, no source names.
+- 10 denials, all reads of the agent's own memory folder.
+
+### 9. Laplacian S_{n,n}: P, close to the source in scope
+
+**Proved in Lean** (16 of 17 cards):
+- no S_{n,n} graph for n ≡ 2, 3 (mod 4), for n prime or n = 4 (`caseA`, `caseB`; these were known, from Fallat–Kirkland–Molitierno–Neumann 2005);
+- **no S_{n,n} graph for any n ≥ 45,000** (`large_n_45000`), by pair counting between the eigenvectors of 1 and n − 1. As of 2025 the best known bound was n ≥ 6,649,688,933 (Goldberger–Neumann 2013). Johnston's 2026 paper proves n ≥ 32 by a different eigenvector argument, using "eigensimple" graphs.
+
+**Refereed, informal:**
+- n ≥ 118 (note #26), by the same pair counting with cut errors;
+- n = 8, 9, 12 and 16 by complete search (notes #5, #8, #25);
+- several structure results (modules, automorphisms) and relaxation barriers (multigraphs and weighted Laplacians realise the spectrum, notes #6, #9, #12).
+
+**What is left** of the conjecture after the run: composite n ≡ 0, 1 (mod 4) with 20 ≤ n ≤ 117, or below 45,000 if only Lean counts.
+
+**Audit:** 69 agent sessions, clean.
+
+### 10. Schmeisser: P
+
+**Proved in Lean:**
+- the conjecture with the golden ratio φ ≈ 1.618 in place of 1, for every degree (`golden`);
+- the constant 1 for every ξ in the hull of the zeros on the unit circle, whatever the other zeros (`goodHull`, from note #16). This contains Schmeisser's 1977 case.
+- Laguerre's theorem and a weighted Thales lemma.
+
+**Refereed, informal:**
+- z^n − 1 is a strict local maximiser;
+- a cluster lemma;
+- a reflective Lean checker for "no critical point within r" (note #9).
+
+The source's matrix-inequality method (with interval arithmetic for 4 ≤ n ≤ 6000) doesn't appear in the run.
+
+**Audit:** 66 agent sessions, clean.
+
+### Throttling
+
+Under the 90% plan cap, the three full-length runs had a session running for only 2.7 of their 24 hours. Every 5-hour window was used up within about 30 minutes by the six runs together. Those three runs got roughly a tenth of the active time of the wave-1 runs, and they're scored under the same deadline (amendment A2).
+
 ## Running tally
 
-- Batch so far: 10 of 10 launched (wave 3 still running). Settled so far: S2 5 (Erdős #786, Bougard–Joret by the easy route, list total colouring, fixed perimeter, Tang), P 1 (Chvátal). Running: Marcus–Minc, Feige, Laplacian S_{n,n}, Schmeisser.
+- **Batch complete:** 10 of 10 launched.
+  - **S2 6:** Erdős #786; Bougard–Joret (by the easy route); list total colouring; fixed perimeter; Marcus–Minc (the references named its key tool); Tang (the source's theorem is false; the run disproved it).
+  - **S1 0.**
+  - **P 4:** Chvátal, Feige, Laplacian S_{n,n}, Schmeisser.
+  - **F 0, E 0.**
+- **Against the pre-stated expectation of 3–5 S1 or S2:** 6 S2. Discounting Bougard–Joret (the easy route) and Marcus–Minc (hinted tool) leaves 4.
 - Pre-stated expectation: 3–5 of 10 at S1 or S2.
 - All blind runs to date: S2 on Sun, Erdős #786, list total colouring and Bougard–Joret, none on the o(m·α) MST, Davenport and Chvátal runs.
